@@ -136,11 +136,12 @@ relay that passes each request on. What it does not cover:
 
 ## Marketplace
 
-- **A provider is paid for traffic it sends itself.** The public
-  endpoint is open and the pay is per answer; the rate limiter bounds
-  the pace per address, nothing bounds the count per agreement
-  ([MARKETPLACE.md](MARKETPLACE.md#counting),
-  [#56](https://github.com/gumb0/arkiv-community-lb/issues/56)).
+- **A provider is paid for traffic it sends itself, up to a cap.** The
+  public endpoint is open and the pay is per answer. A cap bounds what
+  one agreement is paid for per settlement period
+  ([MARKETPLACE.md](MARKETPLACE.md#counting)). Under it a provider's
+  own requests are paid like a client's, and an operator with several
+  agreements has one cap for each.
 - **Slots can be held without a node.** An accepted offer holds a slot
   and a port for a day whether the provider connects or not, and one
   operator with many keys can hold them all

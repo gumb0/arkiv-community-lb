@@ -127,7 +127,8 @@ the next step can be chosen knowing its cost.
   front of the LB bounds this per client address; the bound grows with
   the addresses the provider sends from. A cap on what one agreement
   is paid per settlement period bounds it whatever the number of
-  addresses.
+  addresses; the LB has that cap now
+  ([MARKETPLACE.md](MARKETPLACE.md#counting)).
 
 ## Oscillation, and what the cadence bounds
 
@@ -363,7 +364,7 @@ what the sections above add.
 | A provider that proxies a node | Benchmarking burst | Raises the cost; a relay to the reference fails it, a relay to an honest node earns less than the node |
 | One operator, several identities | A bond | Not detected; a second slot costs capital |
 | A slow provider | Latency in the selection weight | A smaller share instead of every Nth request slow |
-| A provider that generates its own traffic | A payout cap per agreement per period | Bounds the gain; the rate limiter in front of the LB bounds the pace per address |
+| A provider that generates its own traffic | A payout cap per agreement per period, built since | Bounds the gain; the rate limiter in front of the LB bounds the pace per address |
 | A liar that oscillates | N clean integrity rounds before readmission | Bounds the gain per offence |
 | The reference as the single oracle | A quorum of providers | Works through a reference outage; weak against a colluding majority |
 

@@ -454,6 +454,61 @@ async fn an_agreement_that_ends_without_a_record_writes_nothing() {
 }
 
 #[tokio::test]
+async fn a_period_over_the_cap_closes_at_the_cap_and_the_excess_is_not_carried_over() {
+    let chain = FakeChain::new(LB, CHAIN_ID);
+    let config = Marketplace {
+        max_calls_per_period: 5,
+        ..short_periods()
+    };
+    let agreement = seed_agreement(&chain, provider(1), 20000, 3 * DAY);
+    let key = seed_counter(&chain, agreement, provider(1), 0, 1);
+    let pool = Arc::new(Pool::new(&[]).expect("empty pool"));
+    let agent = start(&chain, &config, &pool).await.expect("starts");
+    serve(&pool, provider(1), 8);
+    chain.advance(20);
+
+    agent.flush().await;
+    let closed = counter(&chain, key).await;
+    assert_eq!(closed.state, CounterState::Closed);
+    assert_eq!(closed.count, 5);
+    assert_eq!(
+        served_by(&pool, provider(1)),
+        0,
+        "the whole period leaves the entry, the three over the cap too"
+    );
+    let successor = counter_records(&chain)
+        .await
+        .into_iter()
+        .find(|record| record.key != key)
+        .expect("the successor");
+    assert_eq!(successor.record.count, 0);
+
+    serve(&pool, provider(1), 2);
+    agent.flush().await;
+    assert_eq!(
+        counter(&chain, successor.key).await.count,
+        2,
+        "the next period counts its own requests only"
+    );
+}
+
+#[tokio::test]
+async fn an_agreement_that_ends_over_the_cap_is_closed_at_the_cap() {
+    let chain = FakeChain::new(LB, CHAIN_ID);
+    let agreement = seed_agreement(&chain, provider(1), 20000, 60);
+    let key = seed_counter(&chain, agreement, provider(1), 0, 1);
+    let pool = Arc::new(Pool::new(&[]).expect("empty pool"));
+    let agent = start(&chain, &capped_at(5), &pool).await.expect("starts");
+    serve(&pool, provider(1), 8);
+    chain.advance(31);
+
+    agent.discovery_poll().await;
+    let closed = counter(&chain, key).await;
+    assert_eq!(closed.state, CounterState::Closed);
+    assert_eq!(closed.count, 5);
+}
+
+#[tokio::test]
 async fn only_the_agreement_that_ended_is_written_for() {
     let chain = FakeChain::new(LB, CHAIN_ID);
     let ending = seed_agreement(&chain, provider(1), 20000, 60);

@@ -144,7 +144,9 @@ on every request; there is no separate snapshot or cache.
 - `served_period` counts completed public forwards in the current
   settlement period, the billing basis. A marketplace provider's count
   starts from what its open counter record on the chain already holds,
-  so a restart of the LB does not lose the period's count.
+  so a restart of the LB does not lose the period's count. It goes on
+  past `max_calls_per_period`, where the record stops; a restart
+  brings it back to the cap.
 - `served_total` counts them since the process started and is never
   reset or seeded: the stats basis.
 - `transport_failures` counts public forwarding attempts that produced

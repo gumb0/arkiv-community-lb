@@ -41,7 +41,15 @@ pub fn marketplace() -> Marketplace {
         offer_max_lifetime: Duration::from_secs(24 * 3600),
         settlement_period: Duration::from_secs(7 * 24 * 3600),
         flush_interval: Duration::from_secs(24 * 3600),
+        max_calls_per_period: 10_000_000,
         gas_warn_below: Wei::new(20_000_000_000_000_000),
+    }
+}
+
+pub fn capped_at(cap: u64) -> Marketplace {
+    Marketplace {
+        max_calls_per_period: cap,
+        ..marketplace()
     }
 }
 

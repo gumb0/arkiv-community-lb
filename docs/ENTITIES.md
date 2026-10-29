@@ -219,7 +219,8 @@ Payload:
 
 - `count` is the number of completed requests: answers relayed to
   clients, not attempts. A provider's JSON-RPC error is an answer and
-  is counted.
+  is counted. It is at most the listing's `max_calls_per_period`:
+  requests over that are served and not counted here.
 - `wei_per_call` is copied from the agreement record, so the record can
   be settled after that record has expired.
 - `opened_block` is the chain head when counting for this record

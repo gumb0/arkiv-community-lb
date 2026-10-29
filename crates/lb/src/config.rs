@@ -293,6 +293,8 @@ pub struct Marketplace {
     pub settlement_period: Duration,
     #[serde(with = "humantime_serde", default = "default_flush_interval")]
     pub flush_interval: Duration,
+    #[serde(default = "default_max_calls_per_period")]
+    pub max_calls_per_period: u64,
     /// In the toml as GLM, held as wei.
     #[serde(
         deserialize_with = "deserialize_glm",
@@ -333,6 +335,9 @@ fn default_settlement_period() -> Duration {
 }
 fn default_flush_interval() -> Duration {
     Duration::from_secs(24 * 60 * 60)
+}
+fn default_max_calls_per_period() -> u64 {
+    10_000_000
 }
 fn default_gas_warn_below() -> Wei {
     glm("0.1").expect("the default parses")
@@ -602,6 +607,13 @@ impl Marketplace {
                 self.flush_interval, self.agreement_life
             )));
         }
+        if self.max_calls_per_period == 0 {
+            return Err(ConfigError::Invalid(
+                "marketplace.max_calls_per_period must be at least 1: zero pays for nothing, \
+                 it does not turn the cap off"
+                    .to_owned(),
+            ));
+        }
         if u64::from(self.max_providers) > PAGE_LIMIT {
             return Err(ConfigError::Invalid(format!(
                 "marketplace.max_providers is {}, maximum is {PAGE_LIMIT}: the agreement \
@@ -780,6 +792,7 @@ mod tests {
             Duration::from_secs(7 * 86_400)
         );
         assert_eq!(marketplace.flush_interval, Duration::from_secs(86_400));
+        assert_eq!(marketplace.max_calls_per_period, 10_000_000);
     }
 
     #[test]
@@ -925,6 +938,17 @@ mod tests {
             .expect("a cap of zero accepts nobody");
         let marketplace = config.marketplace.expect("the section is present");
         assert_eq!(marketplace.remote_ports().count(), 0);
+    }
+
+    #[test]
+    fn a_pay_cap_of_zero_is_refused() {
+        let error =
+            parse(&format!("{MARKETPLACE}max_calls_per_period = 0\n")).expect_err("must refuse");
+        assert!(
+            error.to_string().contains("max_calls_per_period"),
+            "{error}"
+        );
+        parse(&format!("{MARKETPLACE}max_calls_per_period = 1\n")).expect("one is fine");
     }
 
     #[test]

@@ -18,6 +18,8 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
   bounded the count. A counter record now carries at most the cap;
   the LB keeps counting past it for the admin view and the stats
   ([#56](https://github.com/gumb0/arkiv-community-lb/issues/56)).
+  The daily flush logs `an agreement is over the cap` for each
+  agreement past it, with its count.
 - `/nodes` shows how fast each provider answers, in a group `times`
   ([docs/ADMIN_API.md](docs/ADMIN_API.md#how-fast-it-answers)): the fastest
   health probe and the fastest client request of about the last

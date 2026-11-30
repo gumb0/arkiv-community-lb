@@ -18,6 +18,15 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
   chain against the records before writing, and only rehearses without
   the key (#37).
 
+### Fixed
+
+- The LB image's runtime base moves to a `debian:trixie-slim` with
+  apt 3.0.4, which fixes CVE-2026-109518: someone able to change the
+  traffic between apt and the package mirror could get an unverified
+  package installed while the image builds. The image installs its CA
+  bundle with apt at build time, so build it again with `docker
+  compose build lb`.
+
 ## [0.6.0] - 2026-11-05
 
 A request every node refuses is answered by the LB or by the node,

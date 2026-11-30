@@ -12,7 +12,7 @@ RUN cargo build --release --locked -p lb
 # Same Debian release as the build stage, so the binary meets the glibc
 # it was linked against. ca-certificates: the reference endpoint is
 # https.
-FROM debian:trixie-slim@sha256:d7e12182ce18b85b93007c1dedf31f2d29e01ccf3182cc4017c709b6259bc132
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates \
     && rm -rf /var/lib/apt/lists/*

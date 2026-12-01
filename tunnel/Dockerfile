@@ -1,7 +1,8 @@
 # Tunnel server image: the pinned frp release on a plain Alpine base.
 # Built locally by compose — no third-party frp image to trust; the
 # checksums below come from the release's own frp_sha256_checksums.txt.
-FROM alpine:3.22
+# The base is held still by digest, like the LB image's.
+FROM alpine:3.22.8@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
 
 ARG TARGETARCH
 ENV FRP_VERSION=0.61.1

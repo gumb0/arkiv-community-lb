@@ -26,6 +26,12 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
   package installed while the image builds. The image installs its CA
   bundle with apt at build time, so build it again with `docker
   compose build lb`.
+- The tunnel server image's Alpine base is pinned by digest to 3.22.8,
+  which has the fixed musl and zlib and an OpenSSL with one known
+  issue left, in QUIC, which the tunnel server does not use. Before,
+  `alpine:3.22` was whatever the build host had pulled last. To take it, run
+  `docker compose build`, `docker compose stop`, then `docker compose
+  up -d`.
 
 ## [0.6.0] - 2026-11-05
 

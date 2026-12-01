@@ -1,0 +1,12 @@
+# Findings tests/image-scan.sh accepts on purpose. Each entry names the
+# packages it covers, so the same CVE elsewhere still fails the scan,
+# and says why it is safe and when it comes out.
+vulnerabilities:
+  - id: CVE-2026-124709
+    purls:
+      - pkg:apk/alpine/libssl3
+      - pkg:apk/alpine/libcrypto3
+    statement: >-
+      The tunnel image. A leak in OpenSSL's QUIC streams; frps is Go and
+      never loads OpenSSL, which only wget uses while the image builds.
+      Remove it when the Alpine pin moves to a release with 3.5.9-r2.

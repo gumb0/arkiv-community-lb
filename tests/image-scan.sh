@@ -3,7 +3,7 @@
 # vulnerabilities, runnable locally: exactly what the image-scan workflow runs.
 # Fails on a high or critical vulnerability that has a fixed version;
 # one with no fix is left out, since there is nothing to move to.
-# A finding accepted on purpose goes in .trivyignore, with its reason.
+# A finding accepted on purpose goes in .trivyignore.yaml, with its reason.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -21,8 +21,7 @@ failed=()
 for image in $(docker compose config --images); do
   note "scan $image"
   # Trivy exits 1 on its own errors, so findings get a code of their
-  # own. It reads .trivyignore from its working directory when the
-  # file exists. npm, corepack and yarn ship inside the Node base image
+  # own. npm, corepack and yarn ship inside the Node base image
   # as tools; the writer never loads them, so their own dependencies
   # are not scanned.
   status=0
@@ -32,6 +31,7 @@ for image in $(docker compose config --images); do
     -v "$PWD:/src:ro" -w /src \
     "$TRIVY" image --quiet --scanners vuln \
     --severity HIGH,CRITICAL --ignore-unfixed --exit-code 2 \
+    --ignorefile .trivyignore.yaml \
     --skip-dirs /usr/local/lib/node_modules/npm \
     --skip-dirs /usr/local/lib/node_modules/corepack \
     --skip-dirs '/opt/yarn-*' \

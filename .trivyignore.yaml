@@ -10,3 +10,12 @@ vulnerabilities:
       The tunnel image. A leak in OpenSSL's QUIC streams; frps is Go and
       never loads OpenSSL, which only wget uses while the image builds.
       Remove it when the Alpine pin moves to a release with 3.5.9-r2.
+  - id: CVE-2026-124851
+    purls:
+      - pkg:deb/debian/libzstd1
+    statement: >-
+      The LB and writer images. zstd can leak an internal buffer while
+      it decompresses data an attacker sends; nothing in either image
+      decompresses zstd at runtime. Neither the LB binary nor Node links
+      libzstd, and only apt uses it, while the image builds. Remove it
+      when the trixie-slim pins move to images with 1.5.7+dfsg-1+deb13u1.

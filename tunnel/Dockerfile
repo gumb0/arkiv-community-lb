@@ -5,12 +5,12 @@
 FROM alpine:3.22.8@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f
 
 ARG TARGETARCH
-ENV FRP_VERSION=0.61.1
+ENV FRP_VERSION=0.72.0
 
 RUN set -e; \
     case "$TARGETARCH" in \
-      amd64) sha=bff260b68ca7b1461182a46c4f34e9709ba32764eed30a15dd94ac97f50a2c40 ;; \
-      arm64) sha=af6366f2b43920ebfe6235dba6060770399ed1fb18601e5818552bd46a7621f8 ;; \
+      amd64) sha=daf719b32ca2778770bb92955e231a07414d754378b9af328aa2642862479804 ;; \
+      arm64) sha=02180b857480302fd934e9ddbd50fe2f73229f99062f88756abc6de9df5e95cf ;; \
       *) echo "unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
     esac; \
     wget -qO /tmp/frp.tar.gz "https://github.com/fatedier/frp/releases/download/v${FRP_VERSION}/frp_${FRP_VERSION}_linux_${TARGETARCH}.tar.gz"; \

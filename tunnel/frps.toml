@@ -1,5 +1,5 @@
 # frp server (frps) config for the LB host — the tunnel server that NAT'd
-# provider nodes connect to. Version pinned project-wide: frp v0.61.1
+# provider nodes connect to. Version pinned project-wide: frp v0.72.0
 # (matches the client image in the node distribution).
 
 # Control channel the clients dial. The only port to open in the firewall.

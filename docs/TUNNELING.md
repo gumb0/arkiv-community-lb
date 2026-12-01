@@ -1,6 +1,6 @@
 # Tunneling — how NAT'd providers reach the LB
 
-**Decision: [frp](https://github.com/fatedier/frp) v0.61.1.** One `frps`
+**Decision: [frp](https://github.com/fatedier/frp) v0.72.0.** One `frps`
 sidecar on the LB host; the `frpc` client ships in the
 [node distribution](https://github.com/gumb0/arkiv-community-node) as an
 optional compose profile. Verified end to end in August 2026; measurements
@@ -77,7 +77,7 @@ provider's reconnects would be refused as duplicates for as long as
 the holder stayed. frps has no token of its own: the route is the only
 gate.
 
-The interface is verified against v0.61.1: client metadata and the
+The interface is verified against v0.61.1 and v0.72.0: client metadata and the
 requested port arrive in the callbacks, posted to the configured path
 with `?op=…&version=0.1.0` appended; a rejection reason is shown
 verbatim in the provider's own client log; a rejected client retries
@@ -87,6 +87,15 @@ the route, while the LB starts or is down, it refuses every client with
 its own message, `register control error`, and the client retries.
 The rejection texts are listed in
 [MARKETPLACE.md](MARKETPLACE.md#acceptance).
+
+Clients and the server may run different versions. A v0.61.1 client
+and a v0.72.0 server work together in both directions, so either side
+can be upgraded first, and providers update at their own pace. frp
+guarantees a release to work with the eight minor releases on either
+side of it; older pairs are best effort. Clients use wire protocol v1,
+still frp's default. frp may remove v1 from v0.78.0, so before the
+server moves past v0.77, clients need `transport.wireProtocol = "v2"`,
+which needs v0.69.0 or later on both sides.
 
 ## Alternatives considered
 

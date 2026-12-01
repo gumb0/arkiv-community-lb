@@ -19,3 +19,11 @@ vulnerabilities:
       decompresses zstd at runtime. Neither the LB binary nor Node links
       libzstd, and only apt uses it, while the image builds. Remove it
       when the trixie-slim pins move to images with 1.5.7+dfsg-1+deb13u1.
+  - id: CVE-2026-116587
+    purls:
+      - pkg:golang/github.com/go-jose/go-jose/v4
+    statement: >-
+      The tunnel image. Crafted RSA keys in a JWK set can stall go-jose;
+      frps uses it only to check OIDC logins, and frps.toml configures no
+      OIDC. Remove it when the frp pin moves to a release with go-jose
+      4.1.6.

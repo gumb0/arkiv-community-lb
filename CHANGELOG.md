@@ -37,6 +37,10 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
   ones, of moderate severity, are handshake messages accepted at the
   wrong encryption level and session secrets shown by the type's
   `Debug` output, which the LB never prints.
+- The tunnel server moves to frp 0.72.0. It fixes a crash any client
+  could cause through the public control port with a negative pool
+  count, and reconnects that could hang or keep the old session's
+  connections open. Providers' 0.61.1 clients keep working with it.
 
 ## [0.6.0] - 2026-11-05
 

@@ -23,15 +23,15 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
 - The LB image's runtime base moves to a `debian:trixie-slim` with
   apt 3.0.4, which fixes CVE-2026-109518: someone able to change the
   traffic between apt and the package mirror could get an unverified
-  package installed while the image builds. The image installs its CA
-  bundle with apt at build time, so build it again with `docker
-  compose build lb`.
+  package installed while the image builds.
 - The tunnel server image's Alpine base is pinned by digest to 3.22.8,
   which has the fixed musl and zlib and an OpenSSL with one known
   issue left, in QUIC, which the tunnel server does not use. Before,
-  `alpine:3.22` was whatever the build host had pulled last. To take it, run
-  `docker compose build`, `docker compose stop`, then `docker compose
-  up -d`.
+  `alpine:3.22` was whatever the build host had pulled last.
+- The writer's Node image moves to 22.23.5 on `trixie-slim`, the
+  Debian release the LB image is on. On Debian 12 the image carried
+  known issues in apt, PAM, zlib and zstd; on 13 only the zstd one is
+  left, shared with the LB image.
 
 ## [0.6.0] - 2026-11-05
 

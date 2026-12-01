@@ -32,6 +32,11 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
   Debian release the LB image is on. On Debian 12 the image carried
   known issues in apt, PAM, zlib and zstd; on 13 only the zstd one is
   left, shared with the LB image.
+- `rustls` moves to 0.23.46, for four advisories in the TLS the LB
+  uses toward its reference endpoint. The most serious
+  ones, of moderate severity, are handshake messages accepted at the
+  wrong encryption level and session secrets shown by the type's
+  `Debug` output, which the LB never prints.
 
 ## [0.6.0] - 2026-11-05
 

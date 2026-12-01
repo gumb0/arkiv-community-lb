@@ -1,0 +1,16 @@
+name: image-scan
+
+# Known vulnerabilities in the images the LB host stack builds
+# (tests/image-scan.sh). Weekly rather than on push: a new advisory
+# turns an unchanged image red, and the run's failure email is the alert.
+on:
+  schedule:
+    - cron: '0 6 * * 1'   # every Monday at 06:00 UTC
+  workflow_dispatch:
+
+jobs:
+  vulnerabilities:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: ./tests/image-scan.sh

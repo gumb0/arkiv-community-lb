@@ -154,6 +154,13 @@ first-class concern, not an add-on.
   registry: a third-party service (the tunnel) from its pinned release,
   checksum verified in the Dockerfile; our own service (the LB) from
   source under the pinned toolchain, with digest-pinned base images.
+- The image scan (`tests/image-scan.sh`) fails on a high or critical
+  vulnerability that has a fix. The answer is to move the pin (a base
+  image digest, a release version) to one with the fix, on a base image
+  the stack already uses. Only a finding the image cannot reach at
+  runtime is accepted instead: an entry in `.trivyignore.yaml`, scoped
+  to its packages, saying why it is safe and when it comes out. The
+  entry is removed when the pin moves past the fix.
 - Secrets and machine-local configuration stay untracked; the committed
   reference is an `.example` file beside them (`.env.example`,
   `config.example.toml`). A config with nothing machine-local in it is

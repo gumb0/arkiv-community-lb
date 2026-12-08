@@ -6,10 +6,36 @@ vulnerabilities:
     purls:
       - pkg:apk/alpine/libssl3
       - pkg:apk/alpine/libcrypto3
+      - pkg:deb/debian/libssl3t64
+      - pkg:deb/debian/openssl-provider-legacy
     statement: >-
-      The tunnel image. A leak in OpenSSL's QUIC streams; frps is Go and
-      never loads OpenSSL, which only wget uses while the image builds.
-      Remove it when the Alpine pin moves to a release with 3.5.9-r2.
+      The tunnel and writer images. A leak in OpenSSL's QUIC streams.
+      frps is Go and never loads OpenSSL, which only wget uses while the
+      tunnel image builds. Node does not link the system OpenSSL and has
+      no QUIC. Remove it when the Alpine pin moves to a release with
+      3.5.9-r2 and the trixie-slim pin to an image with 3.5.10-1~deb13u1.
+  - id: CVE-2026-107494
+    purls:
+      - pkg:apk/alpine/libssl3
+      - pkg:apk/alpine/libcrypto3
+      - pkg:deb/debian/libssl3t64
+      - pkg:deb/debian/openssl-provider-legacy
+    statement: >-
+      The tunnel and writer images. OpenSSL can queue QUIC frames without
+      a bound. frps is Go and never loads OpenSSL, which only wget uses
+      while the tunnel image builds. Node does not link the system
+      OpenSSL and has no QUIC. Remove it when the Alpine pin moves to a
+      release with 3.5.10-r0 and the trixie-slim pin to an image with
+      3.5.10-1~deb13u1.
+  - id: CVE-2026-140044
+    purls:
+      - pkg:apk/alpine/busybox
+      - pkg:apk/alpine/busybox-binsh
+      - pkg:apk/alpine/ssl_client
+    statement: >-
+      The tunnel image. BusyBox's httpd can serve files outside a document
+      root that is not configured; the image never runs httpd, only frps.
+      Remove it when the Alpine pin moves to a release with 1.37.0-r21.
   - id: CVE-2026-124851
     purls:
       - pkg:deb/debian/libzstd1

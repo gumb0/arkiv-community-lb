@@ -843,6 +843,38 @@ async fn a_page_with_no_live_key_left_is_read_again() {
 }
 
 #[tokio::test]
+async fn a_page_whose_keys_all_expire_within_the_margin_is_read_again() {
+    // The margin: SETTLE_MARGIN_BLOCKS, as the confirm wait is under a
+    // block.
+    const MARGIN: u64 = 30;
+    let fleet = fleet(1).await;
+    fleet.checker.round().await;
+    assert_eq!(fleet.chain.page_reads(), 1);
+
+    // The page's one entity is still alive at the finalized height,
+    // but expires within the margin past it, so it can never be
+    // picked again. The chain has another by then.
+    let old = fleet.providers[0].asked_keys.lock().expect("asked")[0];
+    let expires_at = fleet.chain.entity(old).expect("stored").expires_at;
+    let new = write_entity(&fleet.chain, 7200);
+    let finalized = expires_at - MARGIN / 2;
+    fleet
+        .chain
+        .advance(finalized + FINALITY_LAG - fleet.chain.head());
+    fleet.providers[0]
+        .height
+        .store(fleet.chain.head(), Ordering::Relaxed);
+    fleet.checker.round().await;
+    assert_eq!(
+        fleet.chain.page_reads(),
+        2,
+        "a day has not passed, and the page was read"
+    );
+    let asked = fleet.providers[0].asked_keys.lock().expect("asked").clone();
+    assert_eq!(asked, [old, new]);
+}
+
+#[tokio::test]
 async fn a_chain_with_no_live_entity_skips_the_round() {
     let chain = FakeChain::new(Address::ZERO, CHAIN_ID);
     chain.advance(200);

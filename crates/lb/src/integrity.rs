@@ -539,9 +539,9 @@ impl<R: ChainReader> IntegrityChecker<R> {
     /// Reads one page of live entities from the reference and keeps
     /// their keys with their creation, last-write and expiry heights,
     /// at the first round, once the page is a day old, and once no key
-    /// on it is alive at the finalized height any more. A read that
-    /// fails keeps the page as it was and is tried again at the next
-    /// round. The lock is never held across the read.
+    /// on it can be picked any more. A read that fails keeps the page
+    /// as it was and is tried again at the next round. The lock is
+    /// never held across the read.
     async fn load_keys_if_due(&self, height: u64) {
         let due = {
             let page = self
@@ -549,11 +549,13 @@ impl<R: ChainReader> IntegrityChecker<R> {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             // A page of short-lived entities has none left long before
-            // the day is over, and the chain has others by then. Keys
-            // too new for the height are not "none left": they are
-            // there at the next round.
-            let none_alive = !page.keys.iter().any(|key| key.expires_at > height);
-            none_alive
+            // the day is over, and the chain has others by then. A key
+            // expiring within the margin can never be picked again, so
+            // it does not count. Keys too new for the height do: they
+            // can be picked at a later round.
+            let until = height + self.settle_margin();
+            let none_left = !page.keys.iter().any(|key| key.expires_at > until);
+            none_left
                 || page
                     .read_at
                     .is_none_or(|at| at.elapsed() >= self.key_page_interval)

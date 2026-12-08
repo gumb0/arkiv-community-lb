@@ -103,9 +103,10 @@ head, so no read of the round lands on the entity's expiry. The page
 carries each entity's
 creation, last-write and expiry heights, so a round skips a key that
 does not qualify and picks another. When every entity on the page has
-expired, the page is read again at the next round instead of at the
-end of the day: a page of short-lived entities would otherwise leave
-the rounds with nothing to sample for hours.
+expired, or expires within the margin, the page is read again at the
+next round instead of at the end of the day: a page of short-lived
+entities would otherwise leave the rounds with nothing to sample for
+hours.
 
 Known weakness: the page a node returns for the same query is in the
 node's own order, so a stable set of long-lived entities can make the

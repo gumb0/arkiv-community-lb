@@ -35,7 +35,7 @@ use std::{
     future::Future,
     pin::Pin,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -47,11 +47,12 @@ use tokio::sync::watch;
 use crate::{
     chain::{
         ChainReader,
-        reader::{BlockAt, BlockFields, Condition, Query, ReadError, Reader},
+        reader::{BlockAt, BlockFields, ReadError, Reader},
         records::{ArkivEntity, EntityKey, PAYLOAD_ATTRIBUTE},
     },
     config,
     pool::{Pool, Provider},
+    sample_keys::{KEY_PAGE_INTERVAL, SampleKey, SampleKeys},
 };
 
 /// Provider reads in flight at once, the probe sweep's bound.
@@ -77,12 +78,6 @@ const BLOCK_SECONDS: u64 = 2;
 /// confirm wait in blocks: neither the round's reads nor the second
 /// look may land on its expiry.
 const SETTLE_MARGIN_BLOCKS: u64 = 30;
-
-/// How often the page of keys to sample from is read again. A page
-/// read costs the reference as much as a sample, a page goes stale
-/// only as its entities expire, which the pick already skips, and two
-/// hundred keys hold long-lived records enough for a day.
-const KEY_PAGE_INTERVAL: Duration = Duration::from_secs(24 * 3600);
 
 /// One provider checked on demand, the way a round checks the fleet:
 /// what the marketplace agent holds to check a newcomer at its
@@ -118,15 +113,8 @@ pub struct IntegrityChecker<R> {
     attempt_timeout: Duration,
     /// The Monitor's: the first round waits for the boot window.
     ready: Arc<AtomicBool>,
-    /// Keys to sample from, each with its entity's expiry: a page of
-    /// live entities read from the reference, and when it was read.
-    /// Written by the round only, and rounds run one after another, so
-    /// a check and a later store never race; the mutex is there because
-    /// the checker is shared behind `&self`.
-    keys: Mutex<KeyPage>,
-    /// How long a page is kept before it is read again: a day, unless
-    /// a test shortens it.
-    key_page_interval: Duration,
+    /// The page of keys to sample from.
+    keys: Arc<SampleKeys>,
 }
 
 /// One provider's verdict from one look, and the two answers that
@@ -260,33 +248,14 @@ fn describe(entity: Option<&ArkivEntity>) -> String {
     )
 }
 
-/// The keys to sample from and when the page was read; `read_at` is
-/// `None` before the first read.
-#[derive(Default)]
-struct KeyPage {
-    keys: Vec<SampleKey>,
-    read_at: Option<std::time::Instant>,
-}
-
-/// A key on the page, with the heights of its entity's creation and
-/// last write, and its expiry.
-struct SampleKey {
-    key: EntityKey,
-    created_at: u64,
-    updated_at: u64,
-    expires_at: u64,
-}
-
-impl SampleKey {
-    /// Whether the entity is settled at `finalized` and lives past
-    /// `until`: created and last written at or before the finalized
-    /// height, so every provider that has that block has this version
-    /// of it, and not expiring before the round is over. What the page
-    /// said when it was read; the reference's read of the round says
-    /// whether it still holds.
-    fn settled(&self, finalized: u64, until: u64) -> bool {
-        self.created_at <= finalized && self.updated_at <= finalized && self.expires_at > until
-    }
+/// Whether the key's entity is settled at `finalized` and lives past
+/// `until`: created and last written at or before the finalized
+/// height, so every provider that has that block has this version of
+/// it, and not expiring before the round is over. What the page said
+/// when it was read; the reference's read of the round says whether it
+/// still holds.
+fn settled(key: &SampleKey, finalized: u64, until: u64) -> bool {
+    key.created_at <= finalized && key.updated_at <= finalized && key.expires_at > until
 }
 
 /// What a provider answered.
@@ -313,15 +282,14 @@ impl<R: ChainReader> IntegrityChecker<R> {
             config,
             attempt_timeout,
             ready,
-            keys: Mutex::new(KeyPage::default()),
-            key_page_interval: KEY_PAGE_INTERVAL,
+            keys: Arc::new(SampleKeys::new(KEY_PAGE_INTERVAL)),
         }
     }
 
     /// The page of keys read again this often instead of daily. For
     /// tests, which cannot wait a day.
     pub fn with_key_page_interval(mut self, interval: Duration) -> Self {
-        self.key_page_interval = interval;
+        self.keys = Arc::new(SampleKeys::new(interval));
         self
     }
 
@@ -380,7 +348,12 @@ impl<R: ChainReader> IntegrityChecker<R> {
             );
             return;
         };
-        self.load_keys_if_due(finalized.number).await;
+        // Keys too new for the height count: they can be picked at a
+        // later round.
+        let until = finalized.number + self.settle_margin();
+        self.keys
+            .load_if_due(&self.reference, finalized.number, until)
+            .await;
         let Some(key) = self.pick_key(finalized.number) else {
             tracing::info!(
                 providers = providers.len(),
@@ -529,69 +502,6 @@ impl<R: ChainReader> IntegrityChecker<R> {
         }
     }
 
-    /// Reads one page of live entities from the reference and keeps
-    /// their keys with their creation, last-write and expiry heights,
-    /// at the first round, once the page is a day old, and once no key
-    /// on it can be picked any more. A read that fails keeps the page
-    /// as it was and is tried again at the next round. The lock is
-    /// never held across the read.
-    async fn load_keys_if_due(&self, height: u64) {
-        let due = {
-            let page = self
-                .keys
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            // A page of short-lived entities has none left long before
-            // the day is over, and the chain has others by then. A key
-            // expiring within the margin can never be picked again, so
-            // it does not count. Keys too new for the height do: they
-            // can be picked at a later round.
-            let until = height + self.settle_margin();
-            let none_left = !page.keys.iter().any(|key| key.expires_at > until);
-            none_left
-                || page
-                    .read_at
-                    .is_none_or(|at| at.elapsed() >= self.key_page_interval)
-        };
-        if !due {
-            return;
-        }
-        let query = Query {
-            conditions: vec![Condition::ExpiresAfter(height)],
-            at_block: None,
-        };
-        match self.reference.query(&query).await {
-            Ok(page) => {
-                let keys: Vec<SampleKey> = page
-                    .entities
-                    .iter()
-                    .map(|entity| SampleKey {
-                        key: entity.key,
-                        created_at: entity.created_at,
-                        updated_at: entity.updated_at,
-                        expires_at: entity.expires_at,
-                    })
-                    .collect();
-                tracing::info!(
-                    keys = keys.len(),
-                    height,
-                    last_expiry = keys.iter().map(|key| key.expires_at).max(),
-                    "integrity: the page of live entities was read"
-                );
-                *self
-                    .keys
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner) = KeyPage {
-                    keys,
-                    read_at: Some(std::time::Instant::now()),
-                };
-            }
-            Err(error) => {
-                tracing::warn!(%error, "integrity: the page of live entities could not be read");
-            }
-        }
-    }
-
     /// Blocks past a block an entity must live for a read there, and
     /// the second look after it, to find it.
     fn settle_margin(&self) -> u64 {
@@ -605,21 +515,8 @@ impl<R: ChainReader> IntegrityChecker<R> {
     /// wrong, only useless: the reference's read would find it not
     /// settled and judge nobody.
     fn pick_key(&self, finalized: u64) -> Option<EntityKey> {
-        let page = self
-            .keys
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let until = finalized + self.settle_margin();
-        let settled: Vec<EntityKey> = page
-            .keys
-            .iter()
-            .filter(|key| key.settled(finalized, until))
-            .map(|key| key.key)
-            .collect();
-        if settled.is_empty() {
-            return None;
-        }
-        Some(settled[rand::random_range(0..settled.len())])
+        self.keys.pick(|key| settled(key, finalized, until))
     }
 
     /// The sampled entity as the reference has it at its head, which

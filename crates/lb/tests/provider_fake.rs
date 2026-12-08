@@ -6,7 +6,7 @@ use std::{sync::atomic::Ordering, time::Duration};
 use alloy_primitives::Address;
 use lb::chain::{
     ChainReader,
-    reader::{BlockAt, Query, Reader},
+    reader::{BlockAt, Reader},
     records::{Agreement, Record, Wei},
     writer::Expiry,
 };
@@ -45,7 +45,7 @@ fn an_agreement() -> lb::chain::records::Attributes {
 
 #[tokio::test]
 async fn an_honest_provider_holds_the_chain_s_block_and_entity() {
-    let (reader, _rpc, chain) = provider_and_chain().await;
+    let (reader, rpc, chain) = provider_and_chain().await;
     let finalized = chain.head() - FINALITY_LAG;
     let key = chain.write_as(Address::ZERO, an_agreement(), Expiry::Seconds(3600));
 
@@ -56,12 +56,14 @@ async fn an_honest_provider_holds_the_chain_s_block_and_entity() {
     let from_chain = chain.block(BlockAt::Number(finalized)).await.expect("read");
     assert_eq!(from_provider, from_chain);
 
-    let page = reader.query(&Query::by_key(key)).await.expect("page");
+    let served = reader.entity(key).await.expect("read").expect("held");
     let entity = chain.entity(key).expect("stored").as_arkiv_entity();
-    assert_eq!(page.entities.len(), 1);
-    assert_eq!(page.entities[0].key, key);
-    assert_eq!(page.entities[0].payload(), entity.payload());
-    assert_eq!(page.block, chain.head(), "answered at its own height");
+    assert_eq!(served, entity);
+    assert_eq!(
+        *rpc.asked_at.lock().expect("asked"),
+        vec![chain.head()],
+        "answered at its own height"
+    );
 }
 
 #[tokio::test]
@@ -88,8 +90,11 @@ async fn a_lying_provider_serves_another_hash_and_another_payload() {
         block.state_root, truth_block.state_root,
         "only the hash lies"
     );
-    let page = reader.query(&Query::by_key(key)).await.expect("page");
-    assert_ne!(page.entities[0].payload(), truth.payload());
+    let served = reader.entity(key).await.expect("read").expect("held");
+    assert_ne!(served.payload(), truth.payload());
+
+    rpc.hide_entities.store(true, Ordering::Relaxed);
+    assert_eq!(reader.entity(key).await.expect("read"), None);
 }
 
 #[tokio::test]

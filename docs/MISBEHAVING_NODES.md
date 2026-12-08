@@ -51,7 +51,7 @@ An integrity round compares two reads per provider with the reference:
 
 1. the block at the finalized height (a fixed set of block fields is
    compared);
-2. one random entity read by key.
+2. one random entity, read with `arkiv_getEntity`.
 
 A difference that survives a second look is a divergence, and a
 confirmed divergence takes the provider out of rotation until a later
@@ -81,8 +81,9 @@ Each of these is a real gap. Each comes with why it was left open, so
 the next step can be chosen knowing its cost.
 
 - **A wrong answer to a query, as opposed to a wrong entity.** The
-  entity check reads by key. Which entities match given filters, and every
-  other method a client calls, is never compared. The one that matters
+  entity check reads one entity with `arkiv_getEntity`. No `arkiv_query`
+  answer, neither which entities match given filters nor the entities
+  returned, and no other method a client calls, is ever compared. The one that matters
   most is the transaction receipt: the SDK sends its writes through the
   LB and then polls the receipt through it, so a provider lying about
   receipts breaks clients' writes while passing every check.

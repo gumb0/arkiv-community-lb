@@ -20,7 +20,7 @@ use tokio::net::TcpListener;
 /// integrity round can notice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lie {
-    /// Every entity answered to a query by key comes back with one
+    /// Every entity answered to `arkiv_getEntity` comes back with one
     /// byte added to its payload, the `bytes` attribute named `payload`.
     Entity,
     /// Every block answered to `eth_getBlockByNumber` comes back with
@@ -88,7 +88,7 @@ fn altered(request: &Bytes, answer: Bytes, lie: Lie, frozen: &Mutex<Option<Value
         return answer;
     };
     let altered = match lie {
-        Lie::Entity => alter_entities(&request, &mut parsed),
+        Lie::Entity => alter_entity(&request, &mut parsed),
         Lie::Block => alter_block(&request, &mut parsed),
         Lie::FrozenHead => freeze_head(&request, &mut parsed, frozen),
     };
@@ -100,31 +100,27 @@ fn altered(request: &Bytes, answer: Bytes, lie: Lie, frozen: &Mutex<Option<Value
         .unwrap_or(answer)
 }
 
-/// Adds a byte to the payload attribute of every row in the answer to a
-/// query by key; returns whether any row was altered. A row without
-/// one is left as it is: there is nothing of the record to lie about.
-fn alter_entities(request: &Value, answer: &mut Value) -> bool {
-    let by_key = request["method"] == "arkiv_query"
-        && request["params"][0]
-            .as_str()
-            .is_some_and(|text| text.trim_start().starts_with("$key = key("));
-    if !by_key {
+/// Adds a byte to the payload attribute of the entity in the answer to
+/// `arkiv_getEntity`; returns whether it did. An entity without one is
+/// left as it is: there is nothing of the record to lie about.
+fn alter_entity(request: &Value, answer: &mut Value) -> bool {
+    if request["method"] != "arkiv_getEntity" {
         return false;
     }
-    let Some(rows) = answer["result"]["data"].as_array_mut() else {
+    // Not `answer["result"]["attributes"]`: indexing a `null` result
+    // to change it turns it into an object.
+    let Some(attributes) = answer
+        .pointer_mut("/result/attributes")
+        .and_then(Value::as_array_mut)
+    else {
         return false;
     };
     let mut altered = false;
-    for row in rows.iter_mut() {
-        let Some(attributes) = row["attributes"].as_array_mut() else {
-            continue;
-        };
-        for attribute in attributes.iter_mut() {
-            if attribute["name"] == "payload" && attribute["type"] == "bytes" {
-                let payload = attribute["value"].as_str().unwrap_or("0x");
-                attribute["value"] = Value::String(format!("{payload}00"));
-                altered = true;
-            }
+    for attribute in attributes.iter_mut() {
+        if attribute["name"] == "payload" && attribute["type"] == "bytes" {
+            let payload = attribute["value"].as_str().unwrap_or("0x");
+            attribute["value"] = Value::String(format!("{payload}00"));
+            altered = true;
         }
     }
     altered
@@ -175,46 +171,50 @@ mod tests {
 
     fn answer() -> Value {
         json!({"jsonrpc": "2.0", "id": 1, "result": {
-            "data": [{"key": "0x01", "attributes": [
+            "key": "0x01",
+            "expiresAt": "0x10",
+            "attributes": [
                 {"name": "kind", "type": "str", "value": "rpc.offer"},
                 {"name": "payload", "type": "bytes", "value": "0xabcd"},
-            ]}],
-            "blockNumber": "0x10",
+            ],
         }})
     }
 
     #[test]
-    fn a_query_by_key_gets_a_different_payload() {
-        let request = json!({"jsonrpc": "2.0", "id": 1, "method": "arkiv_query",
-            "params": ["$key = key(0x01)", {}]});
+    fn an_entity_read_gets_a_different_payload() {
+        let request = json!({"jsonrpc": "2.0", "id": 1, "method": "arkiv_getEntity",
+            "params": ["0x01"]});
         let mut answer = answer();
-        assert!(alter_entities(&request, &mut answer));
-        let attributes = &answer["result"]["data"][0]["attributes"];
+        assert!(alter_entity(&request, &mut answer));
+        let attributes = &answer["result"]["attributes"];
         assert_eq!(attributes[1]["value"], "0xabcd00");
         assert_eq!(attributes[0]["value"], "rpc.offer", "only the payload");
-        assert_eq!(answer["result"]["blockNumber"], "0x10", "only the payload");
+        assert_eq!(answer["result"]["expiresAt"], "0x10", "only the payload");
     }
 
     #[test]
-    fn a_row_without_a_payload_is_not_a_lie() {
-        let request = json!({"method": "arkiv_query", "params": ["$key = key(0x01)", {}]});
-        let mut answer = json!({"result": {"data": [{"key": "0x01", "attributes": [
+    fn an_entity_without_a_payload_or_no_entity_is_not_a_lie() {
+        let request = json!({"method": "arkiv_getEntity", "params": ["0x01"]});
+        let mut answer = json!({"result": {"key": "0x01", "attributes": [
             {"name": "kind", "type": "str", "value": "x"},
-        ]}]}});
-        assert!(!alter_entities(&request, &mut answer));
+        ]}});
+        assert!(!alter_entity(&request, &mut answer));
+        let mut answer = json!({"result": null});
+        assert!(!alter_entity(&request, &mut answer));
+        assert_eq!(answer, json!({"result": null}));
     }
 
     #[test]
-    fn other_queries_and_methods_pass_untouched() {
+    fn other_methods_pass_untouched() {
         for request in [
-            json!({"method": "arkiv_query", "params": ["kind = \"rpc.offer\"", {}]}),
+            json!({"method": "arkiv_query", "params": ["$key = key(0x01)", {}]}),
             json!({"method": "eth_blockNumber", "params": []}),
-            // A batch holding a query by key: only single requests are
+            // A batch holding an entity read: only single requests are
             // altered, since the integrity round never batches.
-            json!([{"method": "arkiv_query", "params": ["$key = key(0x01)", {}]}]),
+            json!([{"method": "arkiv_getEntity", "params": ["0x01"]}]),
         ] {
             let mut answer = answer();
-            assert!(!alter_entities(&request, &mut answer), "{request}");
+            assert!(!alter_entity(&request, &mut answer), "{request}");
             assert_eq!(answer, self::tests::answer());
         }
     }

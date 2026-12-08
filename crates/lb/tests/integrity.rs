@@ -161,9 +161,24 @@ async fn a_wrong_entity_is_a_divergence_after_a_second_look() {
         2
     );
     assert_eq!(
-        fleet.chain.key_reads_at().len(),
+        fleet.chain.entity_reads_at().len(),
         2,
         "the reference twice: the second look reads both sides again"
+    );
+}
+
+#[tokio::test]
+async fn no_such_entity_for_a_settled_key_is_a_divergence() {
+    let fleet = fleet(1).await;
+    fleet.providers[0]
+        .hide_entities
+        .store(true, Ordering::Relaxed);
+    fleet.checker.round().await;
+    let liar = entry(&fleet.pool, 0);
+    assert!(!liar.eligible());
+    assert_eq!(
+        liar.last_verdict().map(|(v, _)| v),
+        Some(Verdict::Divergence)
     );
 }
 
@@ -470,7 +485,7 @@ async fn the_block_is_read_at_the_finalized_height_and_the_entity_at_each_head()
     let head = fleet.chain.head();
     fleet.providers[0].height.store(head - 5, Ordering::Relaxed);
     fleet.checker.round().await;
-    assert_eq!(fleet.chain.key_reads_at(), vec![head]);
+    assert_eq!(fleet.chain.entity_reads_at(), vec![head]);
     assert_eq!(
         *fleet.providers[0].asked_at.lock().expect("asked"),
         vec![head - 5]
@@ -551,7 +566,7 @@ async fn an_entity_that_changes_between_the_two_reads_is_not_a_divergence() {
     let chain = fleet.chain.clone();
     tokio::spawn(async move {
         let started = std::time::Instant::now();
-        while chain.key_reads_at().is_empty() {
+        while chain.entity_reads_at().is_empty() {
             assert!(
                 started.elapsed() < Duration::from_secs(5),
                 "no reference read"
@@ -568,7 +583,7 @@ async fn an_entity_that_changes_between_the_two_reads_is_not_a_divergence() {
         Some(Verdict::Unknown)
     );
     assert_eq!(
-        fleet.chain.key_reads_at().len(),
+        fleet.chain.entity_reads_at().len(),
         2,
         "the reference was read again at the second look"
     );
@@ -655,7 +670,7 @@ async fn the_reference_is_read_once_a_round_whatever_the_fleet_is_at() {
         .store(fleet.chain.head() - 1, Ordering::Relaxed);
     fleet.checker.round().await;
     assert_eq!(
-        fleet.chain.key_reads_at(),
+        fleet.chain.entity_reads_at(),
         vec![fleet.chain.head()],
         "once a round, not per provider"
     );

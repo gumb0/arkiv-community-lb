@@ -42,8 +42,8 @@ struct State {
     sidecar_down_message: Option<String>,
     /// When set, every read fails with this message.
     reference_down: Option<String>,
-    /// When set, only queries fail with this message; the head and the
-    /// blocks still answer.
+    /// When set, only queries and entity reads fail with this message;
+    /// the head and the blocks still answer.
     queries_down: Option<String>,
     /// When set, the next write lands but is answered as unresolved,
     /// the sidecar's 504: the caller never learns it landed.
@@ -51,10 +51,10 @@ struct State {
     /// A batch with more operations than this is refused as too large,
     /// the way the node refuses a transaction over its size cap.
     operation_limit: usize,
-    /// The block every query by key was answered at, in order: the
+    /// The head every entity read was answered at, in order: the
     /// entity reads a round pays for.
-    key_reads_at: Vec<u64>,
-    /// The other queries, the page of keys a round pays for.
+    entity_reads_at: Vec<u64>,
+    /// The queries not by key, the page of keys a round pays for.
     page_reads: u64,
 }
 
@@ -115,7 +115,7 @@ impl FakeChain {
             queries_down: None,
             unresolved_next: false,
             operation_limit: usize::MAX,
-            key_reads_at: Vec::new(),
+            entity_reads_at: Vec::new(),
             page_reads: 0,
         })))
     }
@@ -190,9 +190,9 @@ impl FakeChain {
         self.state().transactions.clone()
     }
 
-    /// The block every query by key was answered at so far.
-    pub fn key_reads_at(&self) -> Vec<u64> {
-        self.state().key_reads_at.clone()
+    /// The head every entity read was answered at so far.
+    pub fn entity_reads_at(&self) -> Vec<u64> {
+        self.state().entity_reads_at.clone()
     }
 
     /// How many queries were answered at the head so far.
@@ -210,8 +210,8 @@ impl FakeChain {
         self.state().reference_down = Some(message.to_owned());
     }
 
-    /// Queries fail with this message while the head and the blocks
-    /// still answer, until `heal`.
+    /// Queries and entity reads fail with this message while the head
+    /// and the blocks still answer, until `heal`.
     pub fn fail_queries(&self, message: &str) {
         self.state().queries_down = Some(message.to_owned());
     }
@@ -428,10 +428,7 @@ impl ChainReader for FakeChain {
             .conditions
             .iter()
             .any(|condition| matches!(condition, Condition::Key(_)));
-        if by_key {
-            let at = query.at_block.unwrap_or(state.head);
-            state.key_reads_at.push(at);
-        } else {
+        if !by_key {
             state.page_reads += 1;
         }
         let mut entities = state.matching(query);
@@ -442,6 +439,24 @@ impl ChainReader for FakeChain {
             more,
             block: query.at_block.unwrap_or(state.head),
         })
+    }
+
+    async fn entity(&self, key: EntityKey) -> Result<Option<ArkivEntity>, ReadError> {
+        let mut state = self.state();
+        state.reference()?;
+        if let Some(message) = &state.queries_down {
+            return Err(ReadError::Rpc {
+                code: -32000,
+                message: message.clone(),
+            });
+        }
+        let head = state.head;
+        state.entity_reads_at.push(head);
+        Ok(state
+            .entities
+            .iter()
+            .find(|entity| entity.key == key && entity.expires_at > head)
+            .map(Entity::as_arkiv_entity))
     }
 
     /// A block per height, made up from the height and the chain id so

@@ -90,7 +90,8 @@ What the checks do not catch is its own section in
 [INTEGRITY.md](INTEGRITY.md#what-this-does-not-catch), and the full
 analysis is [MISBEHAVING_NODES.md](MISBEHAVING_NODES.md).
 In short: a wrong answer to anything but a block at the finalized
-height and an entity read by key; a provider that lies to clients and
+height and an entity read with `arkiv_getEntity`, so no `arkiv_query`
+answer is checked; a provider that lies to clients and
 not to the checks; a provider that proxies an honest node; one
 operator behind several identities. Open issues on the mechanism
 itself:

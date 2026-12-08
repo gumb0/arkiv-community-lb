@@ -20,9 +20,9 @@ pub const PAGE_LIMIT: u64 = 100;
 /// renders them in the node's query language, joined by `AND`. Every
 /// query of the LB's own records starts from a record kind at the
 /// schema version this code understands, so a newer record never takes
-/// a row of the page or a unit of the count. The one exception is a
-/// read by key (`by_key`), which is how the integrity sample reads an
-/// entity of any writer.
+/// a row of the page or a unit of the count. The one exception is the
+/// integrity checker's page of keys, which samples entities of any
+/// writer.
 #[derive(Debug, Clone)]
 pub struct Query {
     pub conditions: Vec<Condition>,
@@ -33,8 +33,7 @@ pub struct Query {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Condition {
-    /// `$key = key(…)`: one entity, whoever wrote it and whatever its
-    /// kind. The integrity sample reads other writers' records too.
+    /// `$key = key(…)`: one entity.
     Key(EntityKey),
     Creator(Address),
     Attribute(&'static str, AttributeValue),
@@ -53,15 +52,6 @@ impl Query {
                 Condition::Attribute("kind", AttributeValue::Str(kind.to_owned())),
                 Condition::Attribute("v", AttributeValue::I32(SCHEMA_VERSION)),
             ],
-            at_block: None,
-        }
-    }
-
-    /// One entity by its key: no kind, no version, since the entity
-    /// may be anyone's.
-    pub fn by_key(key: EntityKey) -> Self {
-        Self {
-            conditions: vec![Condition::Key(key)],
             at_block: None,
         }
     }
@@ -206,6 +196,10 @@ pub trait ChainReader: Send + Sync {
     fn balance(&self, account: Address) -> impl Future<Output = Result<U256, ReadError>> + Send;
     fn query(&self, query: &Query) -> impl Future<Output = Result<Page, ReadError>> + Send;
     fn count(&self, query: &Query) -> impl Future<Output = Result<u64, ReadError>> + Send;
+    fn entity(
+        &self,
+        key: EntityKey,
+    ) -> impl Future<Output = Result<Option<ArkivEntity>, ReadError>> + Send;
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -353,6 +347,20 @@ impl Reader {
             .ok_or_else(|| ReadError::Unexpected(format!("no count in the answer: {result}")))
     }
 
+    /// One entity by its key, at the head, with `arkiv_getEntity`;
+    /// `None` when the node has no such entity.
+    pub async fn entity(&self, key: EntityKey) -> Result<Option<ArkivEntity>, ReadError> {
+        let result = self
+            .call("arkiv_getEntity", json!([format!("{key:#x}")]))
+            .await?;
+        if result.is_null() {
+            return Ok(None);
+        }
+        serde_json::from_value(result)
+            .map(Some)
+            .map_err(|e| ReadError::Unexpected(format!("not an entity: {e}")))
+    }
+
     async fn call(&self, method: &str, params: Value) -> Result<Value, ReadError> {
         // A random id, so a provider cannot tell the LB's own reads from
         // a client's by it; the probes keep id 0, and nothing here reads
@@ -429,6 +437,10 @@ impl ChainReader for Reader {
     async fn count(&self, query: &Query) -> Result<u64, ReadError> {
         Reader::count(self, query).await
     }
+
+    async fn entity(&self, key: EntityKey) -> Result<Option<ArkivEntity>, ReadError> {
+        Reader::entity(self, key).await
+    }
 }
 
 #[cfg(test)]
@@ -457,12 +469,6 @@ mod tests {
              AND lb_listing = key(0x8863000000000000000000000000000000000000000000000000000000009057) \
              AND $expiresAt > u64(1000) AND $expiresAt <= u64(87400)"
         );
-    }
-
-    #[test]
-    fn a_query_by_key_names_nothing_but_the_key() {
-        let key = EntityKey::repeat_byte(0xab);
-        assert_eq!(Query::by_key(key).text(), format!("$key = key({key:#x})"));
     }
 
     #[test]

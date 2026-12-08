@@ -29,8 +29,8 @@ use super::fake_chain::{FINALITY_LAG, FakeChain};
 
 /// A provider that answers `eth_blockNumber` and `eth_chainId` from
 /// settable state, with a switch to play dead (503 to everything), and
-/// `eth_getBlockByNumber` and `arkiv_query` from the chain it serves,
-/// up to its own height.
+/// `eth_getBlockByNumber`, `arkiv_getEntity` and `arkiv_query` from the
+/// chain it serves, up to its own height.
 pub struct FakeProvider {
     pub height: AtomicU64,
     pub chain_id: AtomicU64,
@@ -49,16 +49,18 @@ pub struct FakeProvider {
     /// Block reads answered, one of the two integrity reads.
     pub blocks: AtomicU64,
     /// The key of every entity read, the other one, in order, and the
-    /// block each was answered at.
+    /// height each was answered at.
     pub asked_keys: std::sync::Mutex<Vec<B256>>,
     pub asked_at: std::sync::Mutex<Vec<u64>>,
     /// Lies, while the switch is on. A wrong block: every block
-    /// answered with another hash. A wrong entity: every entity
-    /// answered with an altered payload. Every, not one: a lie that
+    /// answered with another hash. A wrong entity: every entity read
+    /// answered with an altered payload. No entity: `null` for every
+    /// entity read. Every, not one: a lie that
     /// should stop is the switch turned off between reads, and no test
     /// has needed a provider honest about some keys and not others.
     pub lie_block: AtomicBool,
     pub lie_entity: AtomicBool,
+    pub hide_entities: AtomicBool,
     /// Null for every block, whatever its height: a way to be stale at
     /// will while the probes see a head at the chain's.
     pub hide_blocks: AtomicBool,
@@ -94,6 +96,7 @@ async fn serve(chain: FakeChain) -> (SocketAddr, Arc<FakeProvider>) {
         asked_at: std::sync::Mutex::new(Vec::new()),
         lie_block: AtomicBool::new(false),
         lie_entity: AtomicBool::new(false),
+        hide_entities: AtomicBool::new(false),
         hide_blocks: AtomicBool::new(false),
         pad_answers: AtomicBool::new(false),
         delay_ms: AtomicU64::new(0),
@@ -124,6 +127,7 @@ async fn serve(chain: FakeChain) -> (SocketAddr, Arc<FakeProvider>) {
                     json!(format!("{:#x}", state.chain_id.load(Ordering::Relaxed)))
                 }
                 Some("eth_getBlockByNumber") => state.block(&params).await,
+                Some("arkiv_getEntity") => state.entity(&params).await,
                 Some("arkiv_query") => state.query(&params).await,
                 other => panic!("unexpected method probed: {other:?}"),
             };
@@ -183,10 +187,42 @@ impl FakeProvider {
         answer
     }
 
-    /// `arkiv_query`, in the two shapes the LB sends: one entity by
-    /// `$key`, or the page alive past a height. Answered at this
-    /// provider's height, or at `atBlock` when the read is pinned; an
-    /// entity is on the answer when it is alive at that block.
+    /// `arkiv_getEntity`: the entity at this provider's height, `null`
+    /// when it is not alive there.
+    async fn entity(&self, params: &Value) -> Value {
+        self.delay().await;
+        let key = B256::from_str(params[0].as_str().expect("a key")).expect("a key");
+        let at = self.height.load(Ordering::Relaxed);
+        self.asked_keys.lock().expect("asked keys").push(key);
+        self.asked_at.lock().expect("asked at").push(at);
+        if self.hide_entities.load(Ordering::Relaxed) {
+            return Value::Null;
+        }
+        let Some(entity) = self
+            .chain
+            .entity(key)
+            .filter(|entity| entity.expires_at > at)
+        else {
+            return Value::Null;
+        };
+        let mut entity = entity.as_arkiv_entity();
+        if self.lie_entity.load(Ordering::Relaxed) {
+            // One byte more on the payload attribute's hex.
+            let payload = entity
+                .attributes
+                .iter_mut()
+                .find(|a| a.name == "payload")
+                .expect("every record carries a payload");
+            let altered = format!("{}00", payload.value.as_str().expect("hex"));
+            payload.value = Value::String(altered);
+        }
+        self.padded(render_entity(&entity))
+    }
+
+    /// `arkiv_query`, in the one shape the LB sends it, as a reference:
+    /// the page alive past a height. Answered at this provider's height, or at
+    /// `atBlock` when the read is pinned; an entity is on the answer
+    /// when it is alive at that block.
     async fn query(&self, params: &Value) -> Value {
         self.delay().await;
         let text = params[0].as_str().expect("a query text");
@@ -194,36 +230,16 @@ impl FakeProvider {
             Some(hex) => parse_hex(hex),
             None => self.height.load(Ordering::Relaxed),
         };
-        let entities = if let Some(key) = argument(text, "$key = key(") {
-            let key = B256::from_str(key).expect("a key");
-            self.asked_keys.lock().expect("asked keys").push(key);
-            self.asked_at.lock().expect("asked at").push(at);
-            self.chain.entity(key).into_iter().collect()
-        } else if let Some(head) = argument(text, "$expiresAt > u64(") {
-            let head: u64 = head.parse().expect("a height");
-            let mut page = self.chain.entities();
-            page.retain(|entity| entity.expires_at > head);
-            page
-        } else {
+        let Some(head) = argument(text, "$expiresAt > u64(") else {
             panic!("unexpected query: {text}");
         };
-        let data: Vec<Value> = entities
+        let head: u64 = head.parse().expect("a height");
+        let data: Vec<Value> = self
+            .chain
+            .entities()
             .iter()
-            .filter(|entity| entity.expires_at > at)
-            .map(|entity| {
-                let mut entity = entity.as_arkiv_entity();
-                if self.lie_entity.load(Ordering::Relaxed) {
-                    // One byte more on the payload attribute's hex.
-                    let payload = entity
-                        .attributes
-                        .iter_mut()
-                        .find(|a| a.name == "payload")
-                        .expect("every record carries a payload");
-                    let altered = format!("{}00", payload.value.as_str().expect("hex"));
-                    payload.value = Value::String(altered);
-                }
-                render_entity(&entity)
-            })
+            .filter(|entity| entity.expires_at > head && entity.expires_at > at)
+            .map(|entity| render_entity(&entity.as_arkiv_entity()))
             .collect();
         self.padded(json!({ "data": data, "blockNumber": format!("{at:#x}") }))
     }

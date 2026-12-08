@@ -282,7 +282,9 @@ pub struct ArkivAttribute {
 pub const PAYLOAD_ATTRIBUTE: &str = "payload";
 
 /// An entity as `arkiv_query` returns it, with the fields every read
-/// selects. An entity is its attributes; the payload is one of them.
+/// selects, and as `arkiv_getEntity` returns it, whose other fields
+/// are not read. An entity is its attributes; the payload is one of
+/// them.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ArkivEntity {
     pub key: EntityKey,

@@ -58,8 +58,8 @@ use crate::{
 const CONCURRENT_READS: usize = 16;
 
 /// The most bytes a provider's answer to a check may have. The honest
-/// bound is far below it: a payload is at most 128 KiB, so the one
-/// entity a query by key answers is under 300 KiB as hex, and a block's
+/// bound is far below it: a payload is at most 128 KiB, so an entity
+/// is under 300 KiB as hex, and a block's
 /// transaction list is 66 bytes a hash. A round holds at most
 /// `CONCURRENT_READS` answers at once, 64 MiB at this cap.
 pub const RESPONSE_CAP: usize = 4 * 1024 * 1024;
@@ -147,8 +147,9 @@ enum Evidence {
     },
     Entity {
         key: EntityKey,
-        reference: Vec<ArkivEntity>,
-        provider: Vec<ArkivEntity>,
+        reference: Box<ArkivEntity>,
+        /// `None` when the provider answered that it has no such entity.
+        provider: Option<Box<ArkivEntity>>,
     },
     /// The answer to this read was over the size cap, so there is no
     /// answer to show.
@@ -178,7 +179,7 @@ struct Expected {
     /// `Err` when the reference's entity read failed, or the entity
     /// turned out not settled: the entity is unknown for every
     /// provider this round; the block is still judged.
-    rows: Result<Vec<ArkivEntity>, ()>,
+    entity: Result<ArkivEntity, ()>,
 }
 
 /// The fields of two blocks that differ, each with both values, as a
@@ -228,40 +229,35 @@ fn block_differences(reference: &BlockFields, provider: &BlockFields) -> String 
     differing.join("; ")
 }
 
-/// Entity rows as a log field: every attribute in full but the payload,
+/// An entity as a log field: every attribute in full but the payload,
 /// which is its hash, since a payload can be large and a hash says
-/// whether two differ. No rows is the answer "no such entity".
-fn describe(rows: &[ArkivEntity]) -> String {
-    if rows.is_empty() {
+/// whether two differ.
+fn describe(entity: Option<&ArkivEntity>) -> String {
+    let Some(entity) = entity else {
         return "no such entity".to_owned();
-    }
-    rows.iter()
-        .map(|row| {
-            let attributes: Vec<String> = row
-                .attributes
-                .iter()
-                .filter(|attribute| attribute.name != PAYLOAD_ATTRIBUTE)
-                .map(|attribute| {
-                    format!(
-                        "{}:{}={}",
-                        attribute.name, attribute.type_tag, attribute.value
-                    )
-                })
-                .collect();
-            let payload = match row.payload() {
-                Some(payload) => format!("{:#x}", alloy_primitives::keccak256(&payload)),
-                None => "none".to_owned(),
-            };
+    };
+    let attributes: Vec<String> = entity
+        .attributes
+        .iter()
+        .filter(|attribute| attribute.name != PAYLOAD_ATTRIBUTE)
+        .map(|attribute| {
             format!(
-                "creator {:#x} expires {} attributes [{}] payload hash {}",
-                row.creator,
-                row.expires_at,
-                attributes.join(", "),
-                payload
+                "{}:{}={}",
+                attribute.name, attribute.type_tag, attribute.value
             )
         })
-        .collect::<Vec<_>>()
-        .join("; ")
+        .collect();
+    let payload = match entity.payload() {
+        Some(payload) => format!("{:#x}", alloy_primitives::keccak256(&payload)),
+        None => "none".to_owned(),
+    };
+    format!(
+        "creator {:#x} expires {} attributes [{}] payload hash {}",
+        entity.creator,
+        entity.expires_at,
+        attributes.join(", "),
+        payload
+    )
 }
 
 /// The keys to sample from and when the page was read; `read_at` is
@@ -297,10 +293,8 @@ impl SampleKey {
 struct Answers {
     provider: Arc<Provider>,
     block: Result<Option<BlockFields>, ReadFailure>,
-    /// The rows a query by key answered, one or none from an honest
-    /// node, kept as answered so the comparison is exactly what the two
-    /// nodes said.
-    rows: Result<Vec<ArkivEntity>, ReadFailure>,
+    /// `None` when the provider answered that it has no such entity.
+    entity: Result<Option<ArkivEntity>, ReadFailure>,
 }
 
 impl<R: ChainReader> IntegrityChecker<R> {
@@ -395,14 +389,14 @@ impl<R: ChainReader> IntegrityChecker<R> {
             return;
         };
 
-        let rows = self
-            .reference_rows(key, finalized.number)
-            .await
-            .and_then(|(rows, head)| self.outliving_the_round(key, rows, head));
+        let entity = match self.reference_entity(key, finalized.number).await {
+            Ok(entity) if self.outlives_the_round(key, entity.expires_at).await => Ok(entity),
+            _ => Err(()),
+        };
         let expected = Expected {
             finalized,
             key,
-            rows,
+            entity,
         };
 
         let height = expected.finalized.number;
@@ -430,10 +424,9 @@ impl<R: ChainReader> IntegrityChecker<R> {
             return;
         }
         tokio::time::sleep(self.config.confirm_after).await;
-        expected.rows = self
-            .reference_rows(expected.key, expected.finalized.number)
-            .await
-            .map(|(rows, _)| rows);
+        expected.entity = self
+            .reference_entity(expected.key, expected.finalized.number)
+            .await;
         for second in self.check(&doubtful, &expected).await {
             let first = findings
                 .iter_mut()
@@ -492,8 +485,8 @@ impl<R: ChainReader> IntegrityChecker<R> {
                         probed_head = provider.last_height(),
                         check = "entity",
                         key = %key,
-                        reference = describe(reference),
-                        served = describe(served),
+                        reference = describe(Some(reference)),
+                        served = describe(served.as_deref()),
                         "integrity: divergence confirmed"
                     ),
                     Evidence::TooLarge { read } => tracing::warn!(
@@ -629,64 +622,56 @@ impl<R: ChainReader> IntegrityChecker<R> {
         Some(settled[rand::random_range(0..settled.len())])
     }
 
-    /// The sampled entity as the reference has it at its head: the one
-    /// metered entity read of a round, which every provider's answer
-    /// is compared with, and the reference's head. Only a settled
-    /// entity is: one last written at or before the finalized height,
-    /// so every provider in rotation has this version of it. Otherwise
-    /// the entity is judged for nobody this round, which no provider
-    /// can bring about, since the reference decides it.
-    async fn reference_rows(
-        &self,
-        key: EntityKey,
-        finalized: u64,
-    ) -> Result<(Vec<ArkivEntity>, u64), ()> {
-        let page = self
-            .reference
-            .query(&Query::by_key(key))
-            .await
-            .map_err(|error| {
-                tracing::warn!(%error, "integrity: the reference's entity could not be read, no entity is judged");
-            })?;
-        match page.entities.first() {
+    /// The sampled entity as the reference has it at its head, which
+    /// every provider's answer is compared with. Only a settled entity
+    /// is: one last written at or before the finalized height, so every
+    /// provider in rotation has this version of it. Otherwise the
+    /// entity is judged for nobody this round, which no provider can
+    /// bring about, since the reference decides it.
+    async fn reference_entity(&self, key: EntityKey, finalized: u64) -> Result<ArkivEntity, ()> {
+        let entity = self.reference.entity(key).await.map_err(|error| {
+            tracing::warn!(%error, "integrity: the reference's entity could not be read, no entity is judged");
+        })?;
+        match entity {
             None => {
                 tracing::info!(%key, "integrity: the sampled entity is gone, no entity is judged");
                 Err(())
             }
-            Some(row) if row.updated_at > finalized => {
+            Some(entity) if entity.updated_at > finalized => {
                 tracing::info!(
                     %key,
-                    updated_at = row.updated_at,
+                    updated_at = entity.updated_at,
                     finalized,
                     "integrity: the sampled entity changed since the finalized height, no entity is judged"
                 );
                 Err(())
             }
-            Some(_) => Ok((page.entities, page.block)),
+            Some(entity) => Ok(entity),
         }
     }
 
-    /// The first look's entity, if it lives past the reference's head
-    /// by the margin, which covers both looks. Otherwise the entity is
-    /// judged for nobody this round.
-    fn outliving_the_round(
-        &self,
-        key: EntityKey,
-        rows: Vec<ArkivEntity>,
-        head: u64,
-    ) -> Result<Vec<ArkivEntity>, ()> {
-        let until = head + self.settle_margin();
-        let expires_at = rows[0].expires_at;
-        if expires_at <= until {
+    /// Whether the first look's entity lives past the reference's head
+    /// by the margin, which covers both looks. The entity read carries
+    /// no block number, so the head is read after it, and is never
+    /// older than the entity it bounds.
+    async fn outlives_the_round(&self, key: EntityKey, expires_at: u64) -> bool {
+        let head = match self.reference.block_number().await {
+            Ok(head) => head,
+            Err(error) => {
+                tracing::warn!(%error, "integrity: the reference's head could not be read, no entity is judged");
+                return false;
+            }
+        };
+        let outlives = expires_at > head + self.settle_margin();
+        if !outlives {
             tracing::info!(
                 %key,
                 expires_at,
                 head,
                 "integrity: the sampled entity expires too soon, no entity is judged"
             );
-            return Err(());
         }
-        Ok(rows)
+        outlives
     }
 
     /// Every provider read at once, then the comparison.
@@ -724,15 +709,14 @@ impl<R: ChainReader> IntegrityChecker<R> {
             .block(BlockAt::Number(height))
             .await
             .map_err(|error| read_failure(&provider, "block", &error));
-        let rows = reader
-            .query(&Query::by_key(expected.key))
+        let entity = reader
+            .entity(expected.key)
             .await
-            .map(|page| page.entities)
             .map_err(|error| read_failure(&provider, "entity", &error));
         Answers {
             provider,
             block,
-            rows,
+            entity,
         }
     }
 }
@@ -788,7 +772,7 @@ fn judge(answer: &Answers, expected: &Expected) -> (Verdict, Option<Evidence>) {
             }),
         );
     }
-    let rows = match &answer.rows {
+    let served = match &answer.entity {
         Err(ReadFailure::Error) => return (Verdict::Unknown, None),
         Err(ReadFailure::TooLarge) => {
             return (
@@ -796,38 +780,39 @@ fn judge(answer: &Answers, expected: &Expected) -> (Verdict, Option<Evidence>) {
                 Some(Evidence::TooLarge { read: "entity" }),
             );
         }
-        Ok(rows) => rows,
+        Ok(served) => served,
     };
-    let Ok(reference) = &expected.rows else {
+    let Ok(reference) = &expected.entity else {
         return (Verdict::Unknown, None);
     };
-    if same_entities(rows, reference) {
+    if served
+        .as_ref()
+        .is_some_and(|served| same_entity(served, reference))
+    {
         (Verdict::Match, None)
     } else {
         (
             Verdict::Divergence,
             Some(Evidence::Entity {
                 key: expected.key,
-                reference: reference.clone(),
-                provider: rows.clone(),
+                reference: Box::new(reference.clone()),
+                provider: served.clone().map(Box::new),
             }),
         )
     }
 }
 
-/// Whether two answers carry the same entities. Attributes are compared
+/// Whether two answers are the same entity. Attributes are compared
 /// by name, not in the order each node rendered them, so a client
 /// version that renders them in another order is not a divergence.
 /// Names are unique per entity, so the name alone orders them.
-fn same_entities(rows: &[ArkivEntity], reference: &[ArkivEntity]) -> bool {
-    fn sorted(rows: &[ArkivEntity]) -> Vec<ArkivEntity> {
-        let mut rows = rows.to_vec();
-        for row in &mut rows {
-            row.attributes.sort_by(|a, b| a.name.cmp(&b.name));
-        }
-        rows
+fn same_entity(served: &ArkivEntity, reference: &ArkivEntity) -> bool {
+    fn sorted(entity: &ArkivEntity) -> ArkivEntity {
+        let mut entity = entity.clone();
+        entity.attributes.sort_by(|a, b| a.name.cmp(&b.name));
+        entity
     }
-    sorted(rows) == sorted(reference)
+    sorted(served) == sorted(reference)
 }
 
 #[cfg(test)]
@@ -908,7 +893,7 @@ mod tests {
                 },
             ],
         };
-        let described = describe(std::slice::from_ref(&row));
+        let described = describe(Some(&row));
         assert!(described.contains("kind:str=\"rpc.offer\""), "{described}");
         assert!(described.contains("expires 900"), "{described}");
         assert!(
@@ -919,7 +904,7 @@ mod tests {
             !described.contains("0x010203"),
             "the payload itself is not logged"
         );
-        assert_eq!(describe(&[]), "no such entity");
+        assert_eq!(describe(None), "no such entity");
     }
 
     #[test]
@@ -954,7 +939,7 @@ mod tests {
         let expected = Expected {
             finalized: finalized.clone(),
             key: reference_row.key,
-            rows: Ok(vec![reference_row]),
+            entity: Ok(reference_row),
         };
         let pool = Pool::new(&[config::Provider {
             id: "node".into(),
@@ -965,7 +950,7 @@ mod tests {
         let answers = |row: ArkivEntity| Answers {
             provider: provider.clone(),
             block: Ok(Some(finalized.clone())),
-            rows: Ok(vec![row]),
+            entity: Ok(Some(row)),
         };
 
         assert_eq!(judge(&answers(reordered), &expected).0, Verdict::Match);

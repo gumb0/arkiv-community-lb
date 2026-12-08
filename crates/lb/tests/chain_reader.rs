@@ -141,6 +141,47 @@ async fn rows_parse_into_stored_records_and_a_cursor_means_more() {
 }
 
 #[tokio::test]
+async fn an_entity_is_read_by_its_key_and_null_is_none() {
+    // As the node renders it, with the two fields a query does not
+    // select.
+    let entity = json!({
+        "key": KEY,
+        "owner": LB,
+        "creator": LB,
+        "createdAt": "0x220",
+        "updatedAt": "0x220",
+        "expiresAt": "0x784f00",
+        "creationFlags": { "readonly": false, "permissionlessExtension": false, "raw": 0 },
+        "attributes": [{ "name": "payload", "type": "bytes", "value": "0x0102" }],
+    });
+    let (reader, node) = reference(ok(entity), Some("secret")).await;
+    let read = reader
+        .entity(KEY.parse().expect("key"))
+        .await
+        .expect("read")
+        .expect("an entity");
+    assert_eq!(read.creator, lb());
+    assert_eq!(read.expires_at, 0x784f00);
+    assert_eq!(read.payload().expect("a payload").to_vec(), vec![1, 2]);
+    {
+        let seen = node.seen.lock().expect("seen");
+        let (bearer, body) = &seen[0];
+        assert_eq!(bearer.as_deref(), Some("Bearer secret"));
+        assert_eq!(body["method"], "arkiv_getEntity");
+        assert_eq!(body["params"], json!([KEY]));
+    }
+
+    let (reader, _) = reference(ok(Value::Null), None).await;
+    assert_eq!(
+        reader
+            .entity(KEY.parse().expect("key"))
+            .await
+            .expect("read"),
+        None
+    );
+}
+
+#[tokio::test]
 async fn a_pinned_query_asks_at_the_block_and_reads_the_block_answered_at() {
     let (reader, reference) =
         reference(ok(json!({ "data": [], "blockNumber": "0x8e1ff" })), None).await;
@@ -341,7 +382,7 @@ async fn chunked(body: Vec<u8>) -> Reader {
 async fn a_capped_reader_refuses_an_answer_over_the_cap() {
     let cap = 4 * 1024;
     let padded = ok(json!({ "data": [], "blockNumber": "0x1", "padding": "A".repeat(2 * cap) }));
-    let query = Query::by_key(KEY.parse().expect("key"));
+    let query = Query::kind(KIND_AGREEMENT);
 
     // Declared length over the cap: refused from the header alone.
     let (reader, reference) = reference(padded.clone(), None).await;

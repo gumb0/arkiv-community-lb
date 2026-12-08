@@ -27,6 +27,9 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
   shows the entity changed since, gone, or about to expire, nobody is
   judged on it that round; a deleted key is no longer a free match
   (#50). The rig's `wrong-entity` scenario is back in `rig all`.
+- The entity check reads with `arkiv_getEntity`, the read clients
+  make for one entity, in place of `arkiv_query` by key. A round
+  costs the reference one head read more.
 
 ### Fixed
 

@@ -32,8 +32,8 @@ reference                        LB                          provider
     │                             │                               │
     │◄── a page of live keys ─────│                               │  3. once a day
     │─── keys ───────────────────►│   one settled at H picked     │
-    │◄── arkiv_query by key ──────│                               │  4. once a round
-    │─── the entity, at its head ►│─── the same query ───────────►│  5. every provider,
+    │◄── arkiv_getEntity, head ───│                               │  4. once a round
+    │─── the entity, the head ───►│─── the same read ────────────►│  5. every provider,
     │                             │◄── its entity, at its head ───│     compared whole
     │                             │                               │
     │                             │   mismatch: wait, repeat 2, 4,│  6. one wrong read
@@ -59,10 +59,11 @@ finalized height, so a provider that does not is on a fork or on another
 chain.
 
 **One settled entity.** The LB picks one entity key, asks the
-reference for it with a query by key, then asks every provider the
-same query, each side answering at its own head, and compares the two
-entities field by field: creator, creation, last-write and expiry
-heights, payload, attributes.
+reference for it with `arkiv_getEntity`, the read clients make for one
+entity, then asks every provider the same read, each side answering
+at its own head, and compares the two entities field by field:
+creator, creation, last-write and expiry heights, payload, attributes.
+A provider that answers it has no such entity differs like any other.
 
 Two nodes asked at the same moment are often a block apart, so an
 entity that changed in between would differ between honest nodes.
@@ -88,8 +89,10 @@ is unknown, never a divergence.
 
 One key serves the whole fleet each round, and the reference is asked
 once, not once per provider, so a round costs the reference one block
-read and one entity read whatever the size of the fleet, and every
-reference call is metered.
+read, one entity read and one head read whatever the size of the
+fleet, and every reference call is metered. The head read is there
+because the entity read carries no block number, and the expiry check
+counts from the reference's head.
 
 ## Where the key comes from
 
@@ -233,8 +236,10 @@ work. Two fields, documented in `config.example.toml`:
 ## What this does not catch
 
 - **A wrong answer to a query**, as opposed to a wrong entity. The checks
-  read entities by key and compare their contents. Which entities match
-  a filter is not checked, and neither is any other served method.
+  read one entity with `arkiv_getEntity` and compare its contents.
+  Answers to `arkiv_query` are not checked at all, neither which
+  entities match a filter nor the entities returned, and neither is
+  any other served method.
 - **Altered transaction bodies behind true hashes.** The block check
   compares the transaction hashes a node reports, not the transaction
   contents. A node that reports the right hashes and serves changed
@@ -250,8 +255,8 @@ work. Two fields, documented in `config.example.toml`:
   never broadcasts it answers nothing a read can see.
 - **A provider that serves wrong data to some clients and not others.**
   The checks reach a provider the way clients do, so it cannot tell them
-  apart by origin; it can by shape and cadence. The entity read is a
-  query by key like a client's, but the block read is pinned where
+  apart by origin; it can by shape and cadence. The entity read is the
+  same read a client makes, but the block read is pinned where
   most client reads are not, the two reads come as a pair, and the
   rounds are regular where client traffic is not. A provider that
   answers what looks like a check honestly and

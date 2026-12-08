@@ -51,12 +51,11 @@ struct State {
     /// A batch with more operations than this is refused as too large,
     /// the way the node refuses a transaction over its size cap.
     operation_limit: usize,
-    /// The block of every query answered at a pinned block, in order:
-    /// the reads a round pays for, and where it pinned them.
-    pinned_at: Vec<u64>,
-    /// Queries answered at the head, the other reads a round pays for:
-    /// the page of keys.
-    unpinned_reads: u64,
+    /// The block every query by key was answered at, in order: the
+    /// entity reads a round pays for.
+    key_reads_at: Vec<u64>,
+    /// The other queries, the page of keys a round pays for.
+    page_reads: u64,
 }
 
 /// A stored entity, as a test sees it.
@@ -116,8 +115,8 @@ impl FakeChain {
             queries_down: None,
             unresolved_next: false,
             operation_limit: usize::MAX,
-            pinned_at: Vec::new(),
-            unpinned_reads: 0,
+            key_reads_at: Vec::new(),
+            page_reads: 0,
         })))
     }
 
@@ -191,14 +190,14 @@ impl FakeChain {
         self.state().transactions.clone()
     }
 
-    /// The block of every query answered at a pinned block so far.
-    pub fn pinned_at(&self) -> Vec<u64> {
-        self.state().pinned_at.clone()
+    /// The block every query by key was answered at so far.
+    pub fn key_reads_at(&self) -> Vec<u64> {
+        self.state().key_reads_at.clone()
     }
 
     /// How many queries were answered at the head so far.
-    pub fn unpinned_reads(&self) -> u64 {
-        self.state().unpinned_reads
+    pub fn page_reads(&self) -> u64 {
+        self.state().page_reads
     }
 
     /// Every write and the identity fail with this message, until `heal`.
@@ -425,9 +424,15 @@ impl ChainReader for FakeChain {
                 message: message.clone(),
             });
         }
-        match query.at_block {
-            Some(block) => state.pinned_at.push(block),
-            None => state.unpinned_reads += 1,
+        let by_key = query
+            .conditions
+            .iter()
+            .any(|condition| matches!(condition, Condition::Key(_)));
+        if by_key {
+            let at = query.at_block.unwrap_or(state.head);
+            state.key_reads_at.push(at);
+        } else {
+            state.page_reads += 1;
         }
         let mut entities = state.matching(query);
         let more = entities.len() as u64 > PAGE_LIMIT;

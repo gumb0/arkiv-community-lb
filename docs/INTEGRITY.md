@@ -8,17 +8,6 @@ a provider answers at all and keeps up with the chain, is in
 official Arkiv RPC endpoint the LB is configured with; a *round* is one
 pass of the checks over every provider.
 
-**In this version the entity check is switched off in the code, and a
-round is the block check alone.** An Arkiv node serves state at the
-chain head only: a query pinned to a past block, however recent, is
-refused, on the reference as on every provider, and the entity read
-described below pins both sides to the finalized height. Until it is
-reworked to read at the head, a provider is judged on the block at
-the finalized height, a block match is a pass, and what the entity
-check would catch, a provider serving wrong entities behind right
-blocks, goes unseen. The rest of this document describes the check
-as designed, which the code still holds and the tests still run.
-
 ## Why it exists
 
 Providers are permissionless and paid per request. Nothing stops one
@@ -42,13 +31,13 @@ reference                        LB                          provider
     │                             │◄── its block at H ────────────│     compared whole
     │                             │                               │
     │◄── a page of live keys ─────│                               │  3. once a day
-    │─── keys ───────────────────►│   one picked at random        │
-    │◄── arkiv_query by key at H ─│                               │  4. once a round
-    │─── the entity at H ────────►│─── the same query at H ──────►│  5. every provider,
-    │                             │◄── its entity at H ───────────│     compared whole
+    │─── keys ───────────────────►│   one settled at H picked     │
+    │◄── arkiv_query by key ──────│                               │  4. once a round
+    │─── the entity, at its head ►│─── the same query ───────────►│  5. every provider,
+    │                             │◄── its entity, at its head ───│     compared whole
     │                             │                               │
-    │                             │   mismatch: wait, repeat 2, 5 │  6. one wrong read
-    │                             │   still different: out of     │     is not a verdict
+    │                             │   mismatch: wait, repeat 2, 4,│  6. one wrong read
+    │                             │   5; still different: out of  │     is not a verdict
     │                             │   rotation, evidence logged   │
 ```
 
@@ -69,22 +58,33 @@ client than the providers. Every honest node has the same block at a
 finalized height, so a provider that does not is on a fork or on another
 chain.
 
-**One entity, at the same height.** The LB picks one entity key, asks
-the reference for it with a query by key pinned at the finalized
-height, then asks every provider the same query pinned the same way,
-and compares the two entities field by field: creator, creation and
-expiry heights, payload, attributes.
+**One settled entity.** The LB picks one entity key, asks the
+reference for it with a query by key, then asks every provider the
+same query, each side answering at its own head, and compares the two
+entities field by field: creator, creation, last-write and expiry
+heights, payload, attributes.
 
-Pinning both sides to one height is what makes the comparison exact.
-Blocks are two seconds apart, and two nodes asked at the same moment
-are often a block apart; asked at the same block, they must agree. The
-finalized height is the one every eligible provider has, since the
-block check demands it, and the one no reorganisation of the tip can
-change. Asking the provider with no block parameter, as most clients
-do, would leave the choice of block to the provider: an answer at a
-block the reference does not have yet cannot be compared, and a
-provider could answer there every time. The price is that the entity
-read does not look like most clients' reads (see below).
+Two nodes asked at the same moment are often a block apart, so an
+entity that changed in between would differ between honest nodes.
+What makes the comparison exact is the pick: a key whose entity was
+last written at or before the finalized height, which every eligible
+provider has, since the block check demands it. Every node that has
+that block has this version of the entity, so the two answers must
+agree whatever block each side is at, and a difference is the
+provider's own. Every entity row carries the block of its last write
+(`updatedAt`), so the page of keys says which entities are settled
+and the reference's read of the round says whether the one picked
+still is: if it changed since the finalized height, or expires before
+the round is over, no entity is judged that round and the next round
+picks again. No provider can bring that about, since the reference's
+answer decides it.
+
+Reading at the head is also the only read the nodes answer today:
+Arkiv nodes do not yet serve state at past blocks, and a query pinned
+to one, however recent, is refused. An earlier design pinned both
+reads at the finalized height. Once nodes keep history, the head read
+still stays: a provider could refuse pinned reads, and a refused read
+is unknown, never a divergence.
 
 One key serves the whole fleet each round, and the reference is asked
 once, not once per provider, so a round costs the reference one block
@@ -95,15 +95,17 @@ reference call is metered.
 
 Once a day the LB reads one page of live entities from the reference,
 every writer's records and not only its own, and each round picks a key
-from that page at random among those whose entity exists at the
-finalized height: created at or before it, and not expired by it. The
-page carries each entity's creation and expiry heights, so a round
-skips a key whose entity has expired by then, or was created after it
-(the page is read at the head, where it already exists), and picks
-another. When every entity on the page has expired, the page is read
-again at the next round instead of at the end of the day: a page of
-short-lived entities would otherwise leave the rounds with nothing to
-sample for hours.
+from that page at random among those whose entity is settled at the
+finalized height: created and last written at or before it, and
+living past it by the confirm wait and a margin. The reference's read
+of the round then demands the same margin past the reference's own
+head, so no read of the round lands on the entity's expiry. The page
+carries each entity's
+creation, last-write and expiry heights, so a round skips a key that
+does not qualify and picks another. When every entity on the page has
+expired, the page is read again at the next round instead of at the
+end of the day: a page of short-lived entities would otherwise leave
+the rounds with nothing to sample for hours.
 
 Known weakness: the page a node returns for the same query is in the
 node's own order, so a stable set of long-lived entities can make the
@@ -136,24 +138,27 @@ Each provider gets one of four verdicts per round.
   - the block at the finalized height differs from the reference's;
   - the provider answers that it has no block there while its probes
     report a head at or past that height (see stale, above);
-  - the entity differs from the reference's at that height, its
-    attributes compared by name, whatever order each node rendered
-    them in;
+  - the entity differs from the reference's, its attributes compared
+    by name, whatever order each node rendered them in;
   - an answer is larger than the LB will read, 4 MiB. The reference's
     answer to the same read is a small fraction of that (a payload is
     at most 128 KiB), so an honest node's is too; as unknown, padding
     would be a way past every round.
 
   The round does not act on the first mismatch. It waits
-  `confirm_after`, asks the provider again the same way, and only a
-  second mismatch counts: one wrong read is not a verdict. The
-  reference is not asked again, since at a finalized height its
-  answers do not change.
+  `confirm_after`, asks again, and only a second mismatch counts: one
+  wrong read is not a verdict. The block is the round's, since a
+  finalized height does not change; the entity is read again from the
+  reference as well as from the provider, since a write landing
+  between the first look's two reads is the one honest way for them
+  to differ, and the reference's second read is what shows it: the
+  entity is then no longer settled, and nobody is judged on it.
 - **unknown** — the reference could not be reached or has no finalized
   block, so nobody is judged; or the reference could not answer the
-  entity read, so no entity is judged this round and the blocks alone
-  are; or a provider did not answer a round's read in time, which is
-  unknown for that provider and not unhealthy, since liveness is the
+  entity read, or answered no entity, or one that is not settled, so
+  no entity is judged this round and the blocks alone are; or a
+  provider did not answer a round's read in time, which is unknown
+  for that provider and not unhealthy, since liveness is the
   health check's job and a round must not count the same failure
   twice. An unknown changes nothing, in either direction.
 
@@ -220,8 +225,9 @@ work. Two fields, documented in `config.example.toml`:
 - `interval`, how often a round runs. A longer interval spends less of
   the reference's quota, and a provider serving wrong data can go
   unnoticed for longer.
-- `confirm_after`, how long the LB waits before asking a provider again
-  after a mismatch.
+- `confirm_after`, how long the LB waits before asking again after a
+  mismatch. It also sets how long past the head a sampled entity must
+  still live.
 
 ## What this does not catch
 
@@ -243,14 +249,22 @@ work. Two fields, documented in `config.example.toml`:
   never broadcasts it answers nothing a read can see.
 - **A provider that serves wrong data to some clients and not others.**
   The checks reach a provider the way clients do, so it cannot tell them
-  apart by origin; it can by shape and cadence. The entity read is
-  pinned to a block where most client reads are not, the two reads
-  come as a pair, and the rounds are regular where client traffic is
-  not. A provider that answers what looks like a check honestly and
+  apart by origin; it can by shape and cadence. The entity read is a
+  query by key like a client's, but the block read is pinned where
+  most client reads are not, the two reads come as a pair, and the
+  rounds are regular where client traffic is not. A provider that
+  answers what looks like a check honestly and
   lies to the rest passes every round; one that lies at random is
   caught only as often as the sampled read lands on a lie. Only
   replaying client requests catches the first, and for this version
   it is a known limitation.
+- **A chain whose every live entity keeps changing.** A round needs a
+  key last written at or before the finalized height. If every entity
+  on the page was written more recently than that, a few minutes on
+  the public networks, no key settles and no round runs, the block
+  check included, until one does. The LB's own records change hourly
+  and daily, and most entities are written once, so this is not seen
+  in practice.
 - **A provider that fails the round's reads on purpose.** A read that
   errors or times out is unknown, never a verdict, since liveness is the
   health check's job. A provider that answers its probes and errors on
@@ -264,7 +278,8 @@ work. Two fields, documented in `config.example.toml`:
 
 - **Replaying client requests.** Take a sample of real read-only client
   requests, send each one to the reference pinned at the block the
-  provider answered at, and compare per method. This covers queries and
+  provider answered at, which needs a reference that keeps history,
+  and compare per method. This covers queries and
   every other method, at the cost of a sampler in the request path, a
   memory bound for large responses, a metered reference call per sample,
   and a comparison rule for each method.
@@ -273,10 +288,13 @@ work. Two fields, documented in `config.example.toml`:
 - **A random walk through the pages** when harvesting keys, so the
   sampled population cannot be learned.
 - **A finality stall.** If the chain keeps producing blocks but stops
-  finalizing them, the rounds repeat at the same finalized height, which
-  is harmless but checks nothing new. A fallback would pin the height a
-  fixed depth below the head after the finalized block has not moved for
-  a configured time.
+  finalizing them, the block leg repeats at the same height, which is
+  harmless but checks nothing new, and no entity written after it
+  settles. A fallback would take the height a fixed depth below the
+  head after the finalized block has not moved for a configured time.
+- **Another key when the sampled entity is not settled**, so a round
+  whose pick has changed since the finalized height still judges an
+  entity, at the cost of one more metered read in that case.
 - **Evidence that survives a restart**, on the nodes view or on chain.
 - **Comparing providers against each other**, so the reference is not
   the only oracle.

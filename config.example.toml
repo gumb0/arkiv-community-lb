@@ -171,7 +171,9 @@ gas_warn_below = "0.1"
 interval = "30m"
 # How long a mismatch waits before both sides are asked again; only a
 # second mismatch is a divergence. Long enough for a reorganisation of
-# the chain's tip to resolve. Must be shorter than interval.
+# the chain's tip to resolve. Must be shorter than interval. Also how
+# long past the head a sampled entity must still live, so the second
+# look does not land on its expiry.
 confirm_after = "30s"
 
 # The hourly stats the dashboard reads (GET /stats on the admin

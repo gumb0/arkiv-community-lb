@@ -95,20 +95,12 @@ not to the checks; a provider that proxies an honest node; one
 operator behind several identities. Open issues on the mechanism
 itself:
 
-- The entity check is switched off: Arkiv nodes serve state at the
-  head only and the check reads at the finalized height, so a round is
-  the block check alone and a provider serving wrong entities behind
-  right blocks is not caught
-  ([INTEGRITY.md](INTEGRITY.md)).
 - A divergence whose second look comes back unknown is forgotten
   until a later round sees it twice again
   ([#46](https://github.com/gumb0/arkiv-community-lb/issues/46)).
 - The entity check compares attributes in the node's order, so two
   honest nodes that order them differently would diverge
   ([#49](https://github.com/gumb0/arkiv-community-lb/issues/49)).
-- A key deleted since the page of keys was read tests nothing: both
-  sides answer "no such entity", which is a match
-  ([#50](https://github.com/gumb0/arkiv-community-lb/issues/50)).
 - A shutdown during a round waits for the round
   ([#47](https://github.com/gumb0/arkiv-community-lb/issues/47)).
 

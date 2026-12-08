@@ -64,6 +64,20 @@ const CONCURRENT_READS: usize = 16;
 /// `CONCURRENT_READS` answers at once, 64 MiB at this cap.
 pub const RESPONSE_CAP: usize = 4 * 1024 * 1024;
 
+/// The chain's block time, which turns the confirm wait into blocks.
+/// A sampled entity must live past the head by the confirm wait in
+/// blocks plus `SETTLE_MARGIN_BLOCKS`. On a chain with faster blocks
+/// that covers less time than the confirm wait, and the entity may
+/// expire before the second look. That only costs a round with no
+/// entity judged: the second look re-reads the reference and sees the
+/// entity as gone.
+const BLOCK_SECONDS: u64 = 2;
+
+/// Blocks past the head a sampled entity must still live, on top of the
+/// confirm wait in blocks: neither the round's reads nor the second
+/// look may land on its expiry.
+const SETTLE_MARGIN_BLOCKS: u64 = 30;
+
 /// How often the page of keys to sample from is read again. A page
 /// read costs the reference as much as a sample, a page goes stale
 /// only as its entities expire, which the pick already skips, and two
@@ -113,13 +127,6 @@ pub struct IntegrityChecker<R> {
     /// How long a page is kept before it is read again: a day, unless
     /// a test shortens it.
     key_page_interval: Duration,
-    /// Whether a round reads and compares the sampled entity. Off: an
-    /// Arkiv node serves state at the chain head alone, and the entity
-    /// read here pins both sides to the finalized height, which every
-    /// node refuses, so it could judge nobody. The block leg judges on
-    /// its own until the entity check is reworked for a read at the
-    /// head; the tests switch it on to keep that code exercised.
-    entity_check: bool,
 }
 
 /// One provider's verdict from one look, and the two answers that
@@ -160,21 +167,17 @@ enum ReadFailure {
 }
 
 /// What the reference answered this round: its finalized block, and
-/// the sampled entity read at that height when the entity check is
-/// on. Every provider is asked the same reads at the same height, so
-/// the answers are comparable as they are, whatever block either side
-/// is at by then.
+/// the sampled entity as it has it at its head. The block is the same
+/// read for every provider; the entity is comparable because it is
+/// settled: last changed at or before the finalized height, which
+/// every provider in rotation has, so a provider's answer at its own
+/// head must be the same whatever block either side is at.
 struct Expected {
     finalized: BlockFields,
-    /// `None` with the entity check off: the block alone is judged.
-    entity: Option<ExpectedEntity>,
-}
-
-/// The sampled entity as the reference has it.
-struct ExpectedEntity {
     key: EntityKey,
-    /// `Err` when the reference's entity read failed: the entity is
-    /// unknown for every provider this round; the block is still judged.
+    /// `Err` when the reference's entity read failed, or the entity
+    /// turned out not settled: the entity is unknown for every
+    /// provider this round; the block is still judged.
     rows: Result<Vec<ArkivEntity>, ()>,
 }
 
@@ -269,18 +272,24 @@ struct KeyPage {
     read_at: Option<std::time::Instant>,
 }
 
-/// A key on the page, with the heights its entity exists between.
+/// A key on the page, with the heights of its entity's creation and
+/// last write, and its expiry.
 struct SampleKey {
     key: EntityKey,
     created_at: u64,
+    updated_at: u64,
     expires_at: u64,
 }
 
 impl SampleKey {
-    /// Whether a read pinned at `height` finds the entity: created at
-    /// or before it, not expired by it.
-    fn exists_at(&self, height: u64) -> bool {
-        self.created_at <= height && height < self.expires_at
+    /// Whether the entity is settled at `finalized` and lives past
+    /// `until`: created and last written at or before the finalized
+    /// height, so every provider that has that block has this version
+    /// of it, and not expiring before the round is over. What the page
+    /// said when it was read; the reference's read of the round says
+    /// whether it still holds.
+    fn settled(&self, finalized: u64, until: u64) -> bool {
+        self.created_at <= finalized && self.updated_at <= finalized && self.expires_at > until
     }
 }
 
@@ -290,9 +299,8 @@ struct Answers {
     block: Result<Option<BlockFields>, ReadFailure>,
     /// The rows a query by key answered, one or none from an honest
     /// node, kept as answered so the comparison is exactly what the two
-    /// nodes said. `None` when the entity was not read: the entity
-    /// check is off.
-    rows: Option<Result<Vec<ArkivEntity>, ReadFailure>>,
+    /// nodes said.
+    rows: Result<Vec<ArkivEntity>, ReadFailure>,
 }
 
 impl<R: ChainReader> IntegrityChecker<R> {
@@ -313,15 +321,7 @@ impl<R: ChainReader> IntegrityChecker<R> {
             ready,
             keys: Mutex::new(KeyPage::default()),
             key_page_interval: KEY_PAGE_INTERVAL,
-            entity_check: false,
         }
-    }
-
-    /// With the entity check on or off; off unless asked. For the
-    /// tests of the entity leg.
-    pub fn with_entity_check(mut self, on: bool) -> Self {
-        self.entity_check = on;
-        self
     }
 
     /// The page of keys read again this often instead of daily. For
@@ -356,9 +356,10 @@ impl<R: ChainReader> IntegrityChecker<R> {
         }
     }
 
-    /// One round: the reference's finalized block, a key that exists at
-    /// that height, the reference's entity there, every healthy
-    /// provider read at once at that height, the comparisons, a second
+    /// One round: the reference's finalized block, a key settled at
+    /// that height, the reference's entity at its head, every healthy
+    /// provider read at once, the block at the finalized height and
+    /// the entity at the provider's head, the comparisons, a second
     /// look at any mismatch, and a verdict per provider.
     pub async fn round(&self) {
         let providers: Vec<Arc<Provider>> = self
@@ -385,34 +386,41 @@ impl<R: ChainReader> IntegrityChecker<R> {
             );
             return;
         };
-        let entity = if self.entity_check {
-            self.load_keys_if_due(finalized.number).await;
-            let Some(key) = self.pick_key(finalized.number) else {
-                tracing::info!(
-                    providers = providers.len(),
-                    "integrity round: no live key to sample, nobody is judged"
-                );
-                return;
-            };
-            let rows = self.reference_rows(key, finalized.number).await;
-            Some(ExpectedEntity { key, rows })
-        } else {
-            None
+        self.load_keys_if_due(finalized.number).await;
+        let Some(key) = self.pick_key(finalized.number) else {
+            tracing::info!(
+                providers = providers.len(),
+                "integrity round: no live key to sample, nobody is judged"
+            );
+            return;
         };
-        let expected = Expected { finalized, entity };
 
+        let rows = self
+            .reference_rows(key, finalized.number)
+            .await
+            .and_then(|(rows, head)| self.outliving_the_round(key, rows, head));
+        let expected = Expected {
+            finalized,
+            key,
+            rows,
+        };
+
+        let height = expected.finalized.number;
         let mut findings = self.check(&providers, &expected).await;
-        self.confirm(&mut findings, &expected).await;
-        self.record(&findings, expected.finalized.number);
+        self.confirm(&mut findings, expected).await;
+        self.record(&findings, height);
     }
 
     /// A divergence from one look is looked at again after a wait, and
     /// only a second mismatch counts: one wrong read is not a verdict.
-    /// The provider is asked again; the reference's answers are the
-    /// round's, since a finalized height does not change. The second
-    /// look is the finding, whatever it said: a confirmed divergence is
-    /// logged with the answers the verdict rests on.
-    async fn confirm(&self, findings: &mut [Finding], expected: &Expected) {
+    /// Both sides are asked again. The block is the round's, since a
+    /// finalized height does not change; the entity is read anew from
+    /// the reference, which says whether it is still settled, since a
+    /// write landing between the first look's two reads is the one
+    /// honest way for them to differ. The second look is the finding,
+    /// whatever it said: a confirmed divergence is logged with the
+    /// answers the verdict rests on.
+    async fn confirm(&self, findings: &mut [Finding], mut expected: Expected) {
         let doubtful: Vec<Arc<Provider>> = findings
             .iter()
             .filter(|finding| finding.verdict == Verdict::Divergence)
@@ -422,7 +430,11 @@ impl<R: ChainReader> IntegrityChecker<R> {
             return;
         }
         tokio::time::sleep(self.config.confirm_after).await;
-        for second in self.check(&doubtful, expected).await {
+        expected.rows = self
+            .reference_rows(expected.key, expected.finalized.number)
+            .await
+            .map(|(rows, _)| rows);
+        for second in self.check(&doubtful, &expected).await {
             let first = findings
                 .iter_mut()
                 .find(|finding| Arc::ptr_eq(&finding.provider, &second.provider))
@@ -525,11 +537,11 @@ impl<R: ChainReader> IntegrityChecker<R> {
     }
 
     /// Reads one page of live entities from the reference and keeps
-    /// their keys with their creation and expiry heights, at the first
-    /// round, once the page is a day old, and once no key on it is
-    /// alive at the finalized height any more. A read that fails keeps
-    /// the page as it was and is tried again at the next round. The
-    /// lock is never held across the read.
+    /// their keys with their creation, last-write and expiry heights,
+    /// at the first round, once the page is a day old, and once no key
+    /// on it is alive at the finalized height any more. A read that
+    /// fails keeps the page as it was and is tried again at the next
+    /// round. The lock is never held across the read.
     async fn load_keys_if_due(&self, height: u64) {
         let due = {
             let page = self
@@ -561,6 +573,7 @@ impl<R: ChainReader> IntegrityChecker<R> {
                     .map(|entity| SampleKey {
                         key: entity.key,
                         created_at: entity.created_at,
+                        updated_at: entity.updated_at,
                         expires_at: entity.expires_at,
                     })
                     .collect();
@@ -584,40 +597,94 @@ impl<R: ChainReader> IntegrityChecker<R> {
         }
     }
 
+    /// Blocks past a block an entity must live for a read there, and
+    /// the second look after it, to find it.
+    fn settle_margin(&self) -> u64 {
+        self.config.confirm_after.as_secs().div_ceil(BLOCK_SECONDS) + SETTLE_MARGIN_BLOCKS
+    }
+
     /// One key to read this round, at random among the page's keys
-    /// whose entities exist at the finalized height: the pick only has
-    /// to be one a provider cannot predict. Sampling a key expired by
-    /// then, or created after it, would not be wrong, only useless,
-    /// since both sides would answer that there is no such entity.
-    fn pick_key(&self, height: u64) -> Option<EntityKey> {
+    /// whose entities are settled at the finalized height, as the page
+    /// knew them: the pick only has to be one a provider cannot
+    /// predict. A key changed since, or expiring soon, would not be
+    /// wrong, only useless: the reference's read would find it not
+    /// settled and judge nobody.
+    fn pick_key(&self, finalized: u64) -> Option<EntityKey> {
         let page = self
             .keys
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let alive: Vec<EntityKey> = page
+        let until = finalized + self.settle_margin();
+        let settled: Vec<EntityKey> = page
             .keys
             .iter()
-            .filter(|key| key.exists_at(height))
+            .filter(|key| key.settled(finalized, until))
             .map(|key| key.key)
             .collect();
-        if alive.is_empty() {
+        if settled.is_empty() {
             return None;
         }
-        Some(alive[rand::random_range(0..alive.len())])
+        Some(settled[rand::random_range(0..settled.len())])
     }
 
-    /// The sampled entity as the reference has it at the finalized
-    /// height: the one metered entity read of a round, which every
-    /// provider's answer is compared with.
-    async fn reference_rows(&self, key: EntityKey, height: u64) -> Result<Vec<ArkivEntity>, ()> {
-        let query = Query::by_key(key).at_block(height);
-        self.reference
-            .query(&query)
+    /// The sampled entity as the reference has it at its head: the one
+    /// metered entity read of a round, which every provider's answer
+    /// is compared with, and the reference's head. Only a settled
+    /// entity is: one last written at or before the finalized height,
+    /// so every provider in rotation has this version of it. Otherwise
+    /// the entity is judged for nobody this round, which no provider
+    /// can bring about, since the reference decides it.
+    async fn reference_rows(
+        &self,
+        key: EntityKey,
+        finalized: u64,
+    ) -> Result<(Vec<ArkivEntity>, u64), ()> {
+        let page = self
+            .reference
+            .query(&Query::by_key(key))
             .await
-            .map(|page| page.entities)
             .map_err(|error| {
-                tracing::warn!(%error, height, "integrity: the reference's entity could not be read, no entity is judged");
-            })
+                tracing::warn!(%error, "integrity: the reference's entity could not be read, no entity is judged");
+            })?;
+        match page.entities.first() {
+            None => {
+                tracing::info!(%key, "integrity: the sampled entity is gone, no entity is judged");
+                Err(())
+            }
+            Some(row) if row.updated_at > finalized => {
+                tracing::info!(
+                    %key,
+                    updated_at = row.updated_at,
+                    finalized,
+                    "integrity: the sampled entity changed since the finalized height, no entity is judged"
+                );
+                Err(())
+            }
+            Some(_) => Ok((page.entities, page.block)),
+        }
+    }
+
+    /// The first look's entity, if it lives past the reference's head
+    /// by the margin, which covers both looks. Otherwise the entity is
+    /// judged for nobody this round.
+    fn outliving_the_round(
+        &self,
+        key: EntityKey,
+        rows: Vec<ArkivEntity>,
+        head: u64,
+    ) -> Result<Vec<ArkivEntity>, ()> {
+        let until = head + self.settle_margin();
+        let expires_at = rows[0].expires_at;
+        if expires_at <= until {
+            tracing::info!(
+                %key,
+                expires_at,
+                head,
+                "integrity: the sampled entity expires too soon, no entity is judged"
+            );
+            return Err(());
+        }
+        Ok(rows)
     }
 
     /// Every provider read at once, then the comparison.
@@ -637,11 +704,11 @@ impl<R: ChainReader> IntegrityChecker<R> {
             .await
     }
 
-    /// One provider's two reads, both at the finalized height: the block
-    /// there, and the entity pinned to it. The reader is the shared
-    /// client, which holds the connections, with this provider's URL and
-    /// the attempt timeout: cheap to make, and made once per provider
-    /// per look.
+    /// One provider's two reads: the block at the finalized height, and
+    /// the entity at the provider's own head.
+    /// The reader is the shared client, which holds the connections,
+    /// with this provider's URL and the attempt timeout: cheap to make,
+    /// and made once per provider per look.
     async fn ask(&self, provider: Arc<Provider>, expected: &Expected) -> Answers {
         let reader = Reader::new(
             self.client.clone(),
@@ -655,16 +722,11 @@ impl<R: ChainReader> IntegrityChecker<R> {
             .block(BlockAt::Number(height))
             .await
             .map_err(|error| read_failure(&provider, "block", &error));
-        let mut rows = None;
-        if let Some(entity) = &expected.entity {
-            rows = Some(
-                reader
-                    .query(&Query::by_key(entity.key).at_block(height))
-                    .await
-                    .map(|page| page.entities)
-                    .map_err(|error| read_failure(&provider, "entity", &error)),
-            );
-        }
+        let rows = reader
+            .query(&Query::by_key(expected.key))
+            .await
+            .map(|page| page.entities)
+            .map_err(|error| read_failure(&provider, "entity", &error));
         Answers {
             provider,
             block,
@@ -724,11 +786,7 @@ fn judge(answer: &Answers, expected: &Expected) -> (Verdict, Option<Evidence>) {
             }),
         );
     }
-    // With the entity check off, the block is the whole round.
-    let (Some(expected), Some(rows)) = (&expected.entity, &answer.rows) else {
-        return (Verdict::Match, None);
-    };
-    let rows = match rows {
+    let rows = match &answer.rows {
         Err(ReadFailure::Error) => return (Verdict::Unknown, None),
         Err(ReadFailure::TooLarge) => {
             return (
@@ -893,10 +951,8 @@ mod tests {
         };
         let expected = Expected {
             finalized: finalized.clone(),
-            entity: Some(ExpectedEntity {
-                key: reference_row.key,
-                rows: Ok(vec![reference_row]),
-            }),
+            key: reference_row.key,
+            rows: Ok(vec![reference_row]),
         };
         let pool = Pool::new(&[config::Provider {
             id: "node".into(),
@@ -907,7 +963,7 @@ mod tests {
         let answers = |row: ArkivEntity| Answers {
             provider: provider.clone(),
             block: Ok(Some(finalized.clone())),
-            rows: Some(Ok(vec![row])),
+            rows: Ok(vec![row]),
         };
 
         assert_eq!(judge(&answers(reordered), &expected).0, Verdict::Match);

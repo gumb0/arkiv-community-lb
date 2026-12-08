@@ -88,7 +88,7 @@ the next step can be chosen knowing its cost.
   receipts breaks clients' writes while passing every check.
 - **A provider that lies to clients and not to the checks.** The checks
   reach a provider as a client does, under a random request id like any
-  client's, but a provider can tell them apart: the entity read is
+  client's, but a provider can tell them apart: the block read is
   pinned to the finalized height where most client reads are not, the
   two reads come as a pair, and the checks are rare and regular where
   client traffic is not. A provider that serves honest answers to

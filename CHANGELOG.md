@@ -18,6 +18,16 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
   chain against the records before writing, and only rehearses without
   the key (#37).
 
+### Changed
+
+- **The entity check is on again.** Each side reads the sampled
+  entity at its own head, and the LB samples only an entity last
+  written at or before the finalized height, which every provider in
+  rotation has, so the answers must agree. When the reference's read
+  shows the entity changed since, gone, or about to expire, nobody is
+  judged on it that round; a deleted key is no longer a free match
+  (#50). The rig's `wrong-entity` scenario is back in `rig all`.
+
 ### Fixed
 
 - The LB image's runtime base moves to a `debian:trixie-slim` with

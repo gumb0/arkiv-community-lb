@@ -15,8 +15,9 @@ use std::{
 use alloy_primitives::Address;
 use lb::{
     chain::{
-        records::{Agreement, Record, Wei},
-        writer::Expiry,
+        ChainWriter,
+        records::{Agreement, AttributeValue, Attributes, PAYLOAD_ATTRIBUTE, Record, Wei},
+        writer::{Delete, Expiry, Patch},
     },
     config,
     integrity::{IntegrityChecker, Verdict},
@@ -105,9 +106,6 @@ fn checker(
         ATTEMPT_TIMEOUT,
         ready.clone(),
     )
-    // The entity leg is off by default (see the checker); these tests
-    // cover it, so it is on here.
-    .with_entity_check(true)
 }
 
 fn entry(pool: &Pool, i: usize) -> Arc<Provider> {
@@ -124,43 +122,6 @@ async fn an_honest_fleet_matches_and_stays_in_rotation() {
         assert!(provider.eligible());
         assert_eq!(provider.last_verdict(), Some((Verdict::Match, finalized)));
     }
-}
-
-#[tokio::test]
-async fn the_entity_check_is_off_unless_switched_on() {
-    // As shipped, a round is the block alone: a provider lying about
-    // entities passes, no key is read from the reference, no entity
-    // is asked of the provider.
-    let fleet = fleet(1).await;
-    let checker = IntegrityChecker::new(
-        fleet.pool.clone(),
-        reqwest::Client::new(),
-        fleet.chain.clone(),
-        config::Integrity {
-            interval: INTERVAL,
-            confirm_after: CONFIRM_AFTER,
-        },
-        ATTEMPT_TIMEOUT,
-        fleet.ready.clone(),
-    );
-    fleet.providers[0].lie_entity.store(true, Ordering::Relaxed);
-    checker.round().await;
-    let provider = entry(&fleet.pool, 0);
-    assert!(provider.eligible());
-    assert_eq!(
-        provider.last_verdict().map(|(v, _)| v),
-        Some(Verdict::Match)
-    );
-    assert_eq!(fleet.chain.unpinned_reads(), 0, "no page of keys");
-    assert!(fleet.chain.pinned_at().is_empty(), "no entity read");
-    assert!(
-        fleet.providers[0]
-            .asked_keys
-            .lock()
-            .expect("asked")
-            .is_empty()
-    );
-    assert_eq!(fleet.providers[0].blocks.load(Ordering::Relaxed), 1);
 }
 
 #[tokio::test]
@@ -200,9 +161,9 @@ async fn a_wrong_entity_is_a_divergence_after_a_second_look() {
         2
     );
     assert_eq!(
-        fleet.chain.pinned_at().len(),
-        1,
-        "the reference once: the second look asks the provider again"
+        fleet.chain.key_reads_at().len(),
+        2,
+        "the reference twice: the second look reads both sides again"
     );
 }
 
@@ -331,16 +292,55 @@ async fn a_divergence_is_confirmed_while_the_chain_moves_on() {
     assert_eq!(
         entry(&fleet.pool, 0).last_verdict().map(|(v, _)| v),
         Some(Verdict::Divergence),
-        "the second look is at the round's finalized height, wherever the head is then"
+        "the entity is unchanged, so the second look compares, wherever the head is then"
+    );
+}
+
+#[tokio::test]
+async fn the_second_look_judges_an_entity_that_outlives_the_first_looks_bound() {
+    // Catches a second look that checks the expiry against its own
+    // head plus the margin: the entity outlives the first look's bound,
+    // which covers both looks, but not a bound counted from the later
+    // head, and such a check would judge nobody on it.
+    //
+    // The margin: SETTLE_MARGIN_BLOCKS, as the confirm wait is under a
+    // block.
+    const MARGIN: u64 = 30;
+    // The entity outlives the first look's bound by a few blocks, and
+    // the head moves further than that before the second look.
+    let past_bound = 6;
+    let moved = 10;
+    let fleet = fleet(1).await;
+    fleet.checker.round().await;
+    let key = fleet.providers[0].asked_keys.lock().expect("asked")[0];
+    let expires_at = fleet.chain.entity(key).expect("stored").expires_at;
+    fleet
+        .chain
+        .advance(expires_at - MARGIN - past_bound - fleet.chain.head());
+    fleet.providers[0]
+        .height
+        .store(fleet.chain.head(), Ordering::Relaxed);
+    fleet.providers[0].lie_entity.store(true, Ordering::Relaxed);
+    let (chain, provider) = (fleet.chain.clone(), fleet.providers[0].clone());
+    tokio::spawn(async move {
+        tokio::time::sleep(CONFIRM_AFTER / 3).await;
+        chain.advance(moved);
+        provider.height.store(chain.head(), Ordering::Relaxed);
+    });
+    fleet.checker.round().await;
+    assert_eq!(
+        entry(&fleet.pool, 0).last_verdict().map(|(v, _)| v),
+        Some(Verdict::Divergence)
     );
 }
 
 #[tokio::test]
 async fn a_provider_ahead_of_the_reference_is_judged_like_any_other() {
     // Its head is past the reference's, as a node that gets blocks
-    // first is for a moment, or as a liar claims to be. The reads are
-    // at the finalized height, which both have, so the head does not
-    // matter: honest is a match, lying is a divergence.
+    // first is for a moment, or as a liar claims to be. The block is
+    // read at the finalized height, which both have, and the entity
+    // is settled, so the head does not matter: honest is a match,
+    // lying is a divergence.
     let fleet = fleet(2).await;
     for provider in &fleet.providers {
         provider
@@ -461,25 +461,168 @@ async fn the_first_round_runs_when_the_boot_window_closes() {
 }
 
 #[tokio::test]
-async fn both_sides_are_read_at_the_finalized_height() {
+async fn the_block_is_read_at_the_finalized_height_and_the_entity_at_each_head() {
     // A provider a few blocks behind the head, as two nodes asked at
-    // the same moment often are: asked at its own head, the two could
-    // differ by drift alone; asked at the finalized height, they must
-    // agree.
+    // the same moment often are. Each side answers the entity at its
+    // own head, and the two agree because the entity is settled: last
+    // written at or before the finalized height, which both have.
     let fleet = fleet(1).await;
-    let finalized = fleet.chain.head() - FINALITY_LAG;
-    fleet.providers[0]
-        .height
-        .store(fleet.chain.head() - 5, Ordering::Relaxed);
+    let head = fleet.chain.head();
+    fleet.providers[0].height.store(head - 5, Ordering::Relaxed);
     fleet.checker.round().await;
-    assert_eq!(fleet.chain.pinned_at(), vec![finalized]);
+    assert_eq!(fleet.chain.key_reads_at(), vec![head]);
     assert_eq!(
         *fleet.providers[0].asked_at.lock().expect("asked"),
-        vec![finalized]
+        vec![head - 5]
     );
     assert_eq!(
-        entry(&fleet.pool, 0).last_verdict().map(|(v, _)| v),
+        entry(&fleet.pool, 0).last_verdict(),
+        Some((Verdict::Match, head - FINALITY_LAG))
+    );
+}
+
+#[tokio::test]
+async fn an_entity_changed_since_the_finalized_height_judges_nobody() {
+    // The page is read with the fleet's entity settled; then it is
+    // patched above the finalized height. The page still offers it,
+    // the reference's read finds it changed. Every provider in
+    // rotation has the finalized block, but not necessarily the
+    // patch, so the entity is judged for nobody.
+    let fleet = fleet(1).await;
+    fleet.checker.round().await;
+    patch_payload(&fleet.chain, fleet.chain.entities()[0].key).await;
+    let provider = entry(&fleet.pool, 0);
+    fleet.checker.round().await;
+    assert!(provider.eligible());
+    assert_eq!(
+        provider.last_verdict().map(|(v, _)| v),
+        Some(Verdict::Unknown),
+        "the block matched, the entity was not judged"
+    );
+    assert_eq!(
+        fleet.providers[0].asked_keys.lock().expect("asked").len(),
+        2,
+        "the provider is still read: both reads go out before the judging"
+    );
+    // Once the patch is at or below the finalized height, the entity
+    // is settled again.
+    fleet.chain.finalize();
+    fleet.providers[0]
+        .height
+        .store(fleet.chain.head(), Ordering::Relaxed);
+    fleet.checker.round().await;
+    assert_eq!(
+        provider.last_verdict().map(|(v, _)| v),
         Some(Verdict::Match)
+    );
+}
+
+#[tokio::test]
+async fn an_entity_deleted_since_the_page_was_read_judges_nobody() {
+    // The page still offers the key, and both sides answer "no such
+    // entity": a match that tests nothing, so nobody is judged.
+    let fleet = fleet(1).await;
+    fleet.checker.round().await;
+    let key = fleet.chain.entities()[0].key;
+    fleet
+        .chain
+        .delete(&Delete { entity_key: key })
+        .await
+        .expect("the delete lands");
+    let provider = entry(&fleet.pool, 0);
+    fleet.checker.round().await;
+    assert!(provider.eligible());
+    assert_eq!(
+        provider.last_verdict().map(|(v, _)| v),
+        Some(Verdict::Unknown),
+        "the block matched, the entity was not judged"
+    );
+}
+
+#[tokio::test]
+async fn an_entity_that_changes_between_the_two_reads_is_not_a_divergence() {
+    // The reference is read, a patch lands, then the provider, honest
+    // and up to date, answers the patched entity: a mismatch from one
+    // look. The second look reads the reference again, finds the
+    // entity changed since the finalized height, and judges nobody.
+    let fleet = fleet(1).await;
+    let key = fleet.chain.entities()[0].key;
+    fleet.providers[0].delay_ms.store(100, Ordering::Relaxed);
+    let chain = fleet.chain.clone();
+    tokio::spawn(async move {
+        let started = std::time::Instant::now();
+        while chain.key_reads_at().is_empty() {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "no reference read"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        patch_payload(&chain, key).await;
+    });
+    let provider = entry(&fleet.pool, 0);
+    fleet.checker.round().await;
+    assert!(provider.eligible());
+    assert_eq!(
+        provider.last_verdict().map(|(v, _)| v),
+        Some(Verdict::Unknown)
+    );
+    assert_eq!(
+        fleet.chain.key_reads_at().len(),
+        2,
+        "the reference was read again at the second look"
+    );
+}
+
+#[tokio::test]
+async fn a_key_expiring_before_the_round_is_over_is_not_picked() {
+    // A second entity alive for fewer blocks than the settle margin
+    // past the finalized height: a read of it could land on its
+    // expiry, so it is never the sample.
+    let fleet = fleet(1).await;
+    let soon = write_entity(&fleet.chain, 20);
+    fleet.chain.finalize();
+    fleet.providers[0]
+        .height
+        .store(fleet.chain.head(), Ordering::Relaxed);
+    for _ in 0..20 {
+        fleet.checker.round().await;
+    }
+    let asked = fleet.providers[0].asked_keys.lock().expect("asked").clone();
+    assert_eq!(asked.len(), 20, "one key per round");
+    assert!(!asked.contains(&soon), "expiring within the margin");
+}
+
+#[tokio::test]
+async fn an_entity_expiring_within_the_margin_past_the_references_head_judges_nobody() {
+    // The only entity expires 20 blocks past the head: past the
+    // finalized height plus the margin, so it is picked, but within
+    // the margin past the reference's head, so the first look judges
+    // nobody on it, and a provider lying about it is not caught. 168 s
+    // is 84 blocks, 64 of which the finalize takes.
+    let fleet = fleet(1).await;
+    let entity_key = fleet.chain.entities()[0].key;
+    fleet
+        .chain
+        .delete(&Delete { entity_key })
+        .await
+        .expect("the delete lands");
+    let soon = write_entity(&fleet.chain, 168);
+    fleet.chain.finalize();
+    fleet.providers[0]
+        .height
+        .store(fleet.chain.head(), Ordering::Relaxed);
+    fleet.providers[0].lie_entity.store(true, Ordering::Relaxed);
+    fleet.checker.round().await;
+    let provider = entry(&fleet.pool, 0);
+    assert_eq!(
+        *fleet.providers[0].asked_keys.lock().expect("asked"),
+        vec![soon]
+    );
+    assert!(provider.eligible());
+    assert_eq!(
+        provider.last_verdict().map(|(v, _)| v),
+        Some(Verdict::Unknown)
     );
 }
 
@@ -506,14 +649,14 @@ async fn a_provider_far_behind_the_head_but_past_the_finalized_height_matches() 
 #[tokio::test]
 async fn the_reference_is_read_once_a_round_whatever_the_fleet_is_at() {
     let fleet = fleet(3).await;
-    // Two at the head, one a block behind: one pinned read, not three.
+    // Two at the head, one a block behind: one entity read, not three.
     fleet.providers[2]
         .height
         .store(fleet.chain.head() - 1, Ordering::Relaxed);
     fleet.checker.round().await;
     assert_eq!(
-        fleet.chain.pinned_at(),
-        vec![fleet.chain.head() - FINALITY_LAG],
+        fleet.chain.key_reads_at(),
+        vec![fleet.chain.head()],
         "once a round, not per provider"
     );
     for i in 0..3 {
@@ -552,6 +695,21 @@ async fn rounds_keep_the_configured_cadence_and_stop_at_shutdown() {
         .await
         .expect("the loop returns at shutdown")
         .expect("no panic");
+}
+
+/// Patches the entity's payload on the chain, the way a flush or a
+/// listing update does: its updatedAt moves to the head.
+async fn patch_payload(chain: &FakeChain, key: alloy_primitives::B256) {
+    chain
+        .patch(&Patch {
+            entity_key: key,
+            set: Attributes::default().with(
+                PAYLOAD_ATTRIBUTE,
+                AttributeValue::Bytes(br#"{"changed":true}"#.to_vec()),
+            ),
+        })
+        .await
+        .expect("the patch lands");
 }
 
 /// One more entity on the fleet's chain, alive this many seconds.
@@ -621,12 +779,43 @@ async fn a_key_created_after_the_finalized_block_is_not_picked() {
 }
 
 #[tokio::test]
+async fn a_key_written_after_the_finalized_block_is_not_picked() {
+    // The page is read after a patch above the finalized height: at
+    // that height the entity is another version, which not every
+    // provider has to have.
+    let fleet = fleet(1).await;
+    let patched = fleet.chain.entities()[0].key;
+    write_entity(&fleet.chain, 3600);
+    fleet.chain.finalize();
+    patch_payload(&fleet.chain, patched).await;
+    fleet.providers[0]
+        .height
+        .store(fleet.chain.head(), Ordering::Relaxed);
+    for _ in 0..10 {
+        fleet.checker.round().await;
+    }
+    let asked = fleet.providers[0].asked_keys.lock().expect("asked").clone();
+    assert_eq!(asked.len(), 10, "one key per round");
+    assert!(!asked.contains(&patched), "written too recently");
+    // Finalized past the patch: it is a candidate like the other.
+    fleet.chain.finalize();
+    fleet.providers[0]
+        .height
+        .store(fleet.chain.head(), Ordering::Relaxed);
+    for _ in 0..30 {
+        fleet.checker.round().await;
+    }
+    let asked = fleet.providers[0].asked_keys.lock().expect("asked").clone();
+    assert!(asked.contains(&patched), "never picked in 30 rounds");
+}
+
+#[tokio::test]
 async fn a_page_with_no_live_key_left_is_read_again() {
     // The fleet's chain holds one entity, alive for 3600 s; the first
     // round reads the page and samples it.
     let fleet = fleet(1).await;
     fleet.checker.round().await;
-    assert_eq!(fleet.chain.unpinned_reads(), 1);
+    assert_eq!(fleet.chain.page_reads(), 1);
 
     // The chain moves past the expiry of the page's one entity, and
     // has another by then.
@@ -641,7 +830,7 @@ async fn a_page_with_no_live_key_left_is_read_again() {
         .store(fleet.chain.head(), Ordering::Relaxed);
     fleet.checker.round().await;
     assert_eq!(
-        fleet.chain.unpinned_reads(),
+        fleet.chain.page_reads(),
         2,
         "a day has not passed, and the page was read"
     );
@@ -685,7 +874,7 @@ async fn a_chain_with_no_live_entity_skips_the_round() {
     );
     assert_eq!(rpc.blocks.load(Ordering::Relaxed), 1, "no provider asked");
     assert_eq!(
-        chain.unpinned_reads(),
+        chain.page_reads(),
         2,
         "the page was read again, and held nothing alive"
     );
@@ -699,10 +888,10 @@ async fn the_page_of_keys_is_read_once_per_interval() {
     for _ in 0..3 {
         checker.round().await;
     }
-    assert_eq!(fleet.chain.unpinned_reads(), 1, "three rounds, one page");
+    assert_eq!(fleet.chain.page_reads(), 1, "three rounds, one page");
     tokio::time::sleep(interval + interval / 4).await;
     checker.round().await;
-    assert_eq!(fleet.chain.unpinned_reads(), 2, "read again once it is old");
+    assert_eq!(fleet.chain.page_reads(), 2, "read again once it is old");
 }
 
 #[tokio::test]
@@ -711,7 +900,7 @@ async fn a_page_read_that_fails_keeps_the_page_and_is_tried_again() {
     let interval = Duration::from_millis(100);
     let checker = checker(&fleet.pool, &fleet.chain, &fleet.ready).with_key_page_interval(interval);
     checker.round().await;
-    assert_eq!(fleet.chain.unpinned_reads(), 1);
+    assert_eq!(fleet.chain.page_reads(), 1);
 
     // The page is due again, and the reference cannot answer queries:
     // the round goes on with the page it has.
@@ -720,15 +909,11 @@ async fn a_page_read_that_fails_keeps_the_page_and_is_tried_again() {
     checker.round().await;
     let asked = fleet.providers[0].asked_keys.lock().expect("asked").len();
     assert_eq!(asked, 2, "the provider was still asked, from the old page");
-    assert_eq!(
-        fleet.chain.unpinned_reads(),
-        1,
-        "the failed read is not a read"
-    );
+    assert_eq!(fleet.chain.page_reads(), 1, "the failed read is not a read");
 
     // Healed: the next round reads the page again rather than waiting
     // out another interval.
     fleet.chain.heal();
     checker.round().await;
-    assert_eq!(fleet.chain.unpinned_reads(), 2, "tried again at once");
+    assert_eq!(fleet.chain.page_reads(), 2, "tried again at once");
 }

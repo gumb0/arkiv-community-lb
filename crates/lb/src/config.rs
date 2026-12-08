@@ -40,6 +40,9 @@ pub struct Config {
     /// Absent: no integrity rounds; a provider is judged by its probes
     /// alone. Present, it needs the reference endpoint too.
     pub integrity: Option<Integrity>,
+    /// Absent: no timed reads, and no provider is judged a relay.
+    /// Present, it needs the reference endpoint too.
+    pub relay_check: Option<RelayCheck>,
     pub stats: Stats,
     pub providers: Vec<Provider>,
     /// The reference RPC endpoint. Comes from `ARKIV_RPC_URL` in the
@@ -90,6 +93,63 @@ impl Integrity {
                 "integrity.confirm_after ({:?}) must be shorter than interval ({:?}): a mismatch \
                  is asked again before the next round",
                 self.confirm_after, self.interval
+            )));
+        }
+        Ok(())
+    }
+}
+
+/// How long a timed read may take. An answer this late or later counts
+/// as slow, whatever the time; a longer wait would only hold the
+/// connection longer.
+pub const TIMED_READ_TIMEOUT: Duration = Duration::from_secs(2);
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct RelayCheck {
+    #[serde(with = "humantime_serde")]
+    pub delay: Duration,
+    #[serde(with = "humantime_serde")]
+    pub interval: Duration,
+    pub window: usize,
+    #[serde(with = "humantime_serde")]
+    pub admission_interval: Duration,
+}
+
+impl Default for RelayCheck {
+    fn default() -> Self {
+        Self {
+            delay: Duration::from_millis(150),
+            interval: Duration::from_secs(10 * 60),
+            window: 6,
+            admission_interval: Duration::from_secs(5),
+        }
+    }
+}
+
+impl RelayCheck {
+    fn validate(&self) -> Result<(), ConfigError> {
+        for (name, duration) in [
+            ("relay_check.delay", self.delay),
+            ("relay_check.interval", self.interval),
+            ("relay_check.admission_interval", self.admission_interval),
+        ] {
+            if duration.is_zero() {
+                return Err(ConfigError::Invalid(format!(
+                    "{name} must be greater than zero"
+                )));
+            }
+        }
+        if self.window == 0 {
+            return Err(ConfigError::Invalid(
+                "relay_check.window must be at least 1".to_owned(),
+            ));
+        }
+        if self.delay >= TIMED_READ_TIMEOUT {
+            return Err(ConfigError::Invalid(format!(
+                "relay_check.delay ({:?}) must be shorter than a timed read's timeout ({:?}): \
+                 every answer would count as slow",
+                self.delay, TIMED_READ_TIMEOUT
             )));
         }
         Ok(())
@@ -417,6 +477,9 @@ impl Config {
         if let Some(integrity) = &self.integrity {
             integrity.validate()?;
         }
+        if let Some(relay_check) = &self.relay_check {
+            relay_check.validate()?;
+        }
         Ok(())
     }
 }
@@ -585,6 +648,7 @@ mod tests {
             config.integrity.is_none(),
             "no section, no integrity rounds"
         );
+        assert!(config.relay_check.is_none(), "no section, no timed reads");
     }
 
     #[test]
@@ -625,6 +689,49 @@ mod tests {
     fn the_example_integrity_section_is_the_defaults() {
         let config = parse(include_str!("../../../config.example.toml")).expect("example parses");
         assert_eq!(config.integrity, Some(Integrity::default()));
+    }
+
+    #[test]
+    fn the_relay_check_section_yields_the_settled_defaults() {
+        let config = parse("[relay_check]\n").expect("an empty section is valid");
+        let relay_check = config.relay_check.expect("the section is there");
+        assert_eq!(relay_check.delay, Duration::from_millis(150));
+        assert_eq!(relay_check.interval, Duration::from_secs(10 * 60));
+        assert_eq!(relay_check.window, 6);
+        assert_eq!(relay_check.admission_interval, Duration::from_secs(5));
+    }
+
+    #[test]
+    fn an_unknown_relay_check_key_is_an_error() {
+        let error = parse("[relay_check]\ndelai = \"150ms\"\n").expect_err("must refuse");
+        assert!(rendered(&error).contains("delai"), "{error}");
+    }
+
+    #[test]
+    fn relay_check_durations_must_be_positive() {
+        for field in ["delay", "interval", "admission_interval"] {
+            let error =
+                parse(&format!("[relay_check]\n{field} = \"0s\"\n")).expect_err("must refuse");
+            assert!(error.to_string().contains(field), "{error}");
+        }
+    }
+
+    #[test]
+    fn an_empty_relay_check_window_is_refused() {
+        let error = parse("[relay_check]\nwindow = 0\n").expect_err("must refuse");
+        assert!(error.to_string().contains("window"), "{error}");
+    }
+
+    #[test]
+    fn a_delay_as_long_as_the_timeout_is_refused() {
+        let error = parse("[relay_check]\ndelay = \"2s\"\n").expect_err("must refuse");
+        assert!(error.to_string().contains("timeout"), "{error}");
+    }
+
+    #[test]
+    fn the_example_relay_check_section_is_the_defaults() {
+        let config = parse(include_str!("../../../config.example.toml")).expect("example parses");
+        assert_eq!(config.relay_check, Some(RelayCheck::default()));
     }
 
     /// The two lines a deployment must write; everything else in the

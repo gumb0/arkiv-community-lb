@@ -176,6 +176,31 @@ interval = "30m"
 # look does not land on its expiry.
 confirm_after = "30s"
 
+# The relay check runs when this section is present, and needs the
+# reference endpoint (ARKIV_RPC_URL) as integrity does; without the
+# section there are no timed reads. It finds providers that forward
+# requests to a public endpoint instead of running a node: each
+# provider gets timed reads, and a provider whose answers never come
+# back faster than the official RPC's delay is judged a relay. A timed
+# read that comes back to this LB's own public listener marks its
+# provider at once. The second catch works as soon as the section is
+# on; the first catches relays to the official RPC only once that
+# endpoint adds its delay to every anonymous read.
+[relay_check]
+# The delay the official RPC adds to every anonymous read; must be
+# the same value. A provider whose fastest timed read over a whole
+# window is this slow or slower is judged a relay. Under 2s, the
+# timed read's timeout.
+delay = "150ms"
+# How often each provider gets a timed read, on average: each wait is
+# this times a random factor between 0.5 and 1.5.
+interval = "10m"
+# How many timed-read answers a verdict looks at.
+window = 6
+# The gap between the timed reads of the burst a provider gets after
+# a start and when it is admitted.
+admission_interval = "5s"
+
 # The hourly stats the dashboard reads (GET /stats on the admin
 # listener): a ring of the last 31 days of hourly buckets per
 # provider, kept in memory and saved to this file at every hour and at

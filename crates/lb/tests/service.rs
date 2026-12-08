@@ -321,6 +321,17 @@ async fn an_integrity_section_without_a_reference_refuses_to_start() {
     assert!(error.to_string().contains("ARKIV_RPC_URL"), "{error}");
 }
 
+#[tokio::test]
+async fn a_relay_check_section_without_a_reference_refuses_to_start() {
+    let mut config = config();
+    config.relay_check = Some(lb::config::RelayCheck::default());
+
+    let error = lb::service::start(config)
+        .await
+        .expect_err("timed reads need keys from the reference");
+    assert!(error.to_string().contains("[relay_check]"), "{error}");
+}
+
 /// A chain with one entity, a fake reference at its head, an honest
 /// provider and one lying about the entity, and a config that probes
 /// fast with the reference set; the tests add the integrity section.

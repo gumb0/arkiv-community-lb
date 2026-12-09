@@ -46,6 +46,8 @@ no separate snapshot or cache.
     "served_total": 1540,
     "transport_failures": 2,
     "last_probe_ms": 12,
+    "timed_read_floor_ms": 14,
+    "last_timed_read_secs_ago": 412,
     "integrity_verdict": "match",
     "integrity_height": 12300
   },
@@ -63,6 +65,8 @@ no separate snapshot or cache.
     "served_total": 0,
     "transport_failures": 0,
     "last_probe_ms": null,
+    "timed_read_floor_ms": null,
+    "last_timed_read_secs_ago": null,
     "integrity_verdict": null,
     "integrity_height": null
   }
@@ -104,6 +108,12 @@ no separate snapshot or cache.
   in whole milliseconds. It is `null` before the first probe; a
   round trip shorter than one millisecond is reported as zero. It remains
   `null` when an unanswered chain check prevents the height probe.
+- `timed_read_floor_ms` is the fastest answer among the provider's
+  last timed reads, the relay check's reads, in whole milliseconds. It
+  is `null` until the provider has a whole window of them, and stays
+  `null` when the relay check is off.
+- `last_timed_read_secs_ago` is how long ago the provider last
+  answered a timed read; `null` before the first answer.
 - `integrity_verdict` is the last integrity verdict (`match`, `stale`,
   `divergence`, `unknown`) and `integrity_height` the height it was
   given at; both `null` before any round has judged the provider.

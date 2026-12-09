@@ -285,6 +285,11 @@ struct NodeView {
     served_total: u64,
     transport_failures: u64,
     last_probe_ms: Option<u64>,
+    /// The fastest answer among the last timed reads; null until the
+    /// window is full.
+    timed_read_floor_ms: Option<u32>,
+    /// Null until a timed read was answered.
+    last_timed_read_secs_ago: Option<u64>,
     /// The last integrity verdict and the height it was given at;
     /// null before any round has judged the provider.
     integrity_verdict: Option<&'static str>,
@@ -313,6 +318,8 @@ impl From<&Provider> for NodeView {
             served_total: provider.served_total.load(Ordering::Relaxed),
             transport_failures: provider.transport_failures.load(Ordering::Relaxed),
             last_probe_ms: provider.last_probe_ms(),
+            timed_read_floor_ms: provider.timed_read_floor_ms(),
+            last_timed_read_secs_ago: provider.last_timed_read().map(|ago| ago.as_secs()),
             integrity_verdict: provider.last_verdict().map(|(verdict, _)| verdict.as_str()),
             integrity_height: provider.last_verdict().map(|(_, height)| height),
         }

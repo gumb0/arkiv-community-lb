@@ -234,6 +234,8 @@ async fn nodes_is_a_current_view_of_the_pool() {
             "served_total": 0,
             "transport_failures": 0,
             "last_probe_ms": null,
+            "timed_read_floor_ms": null,
+            "last_timed_read_secs_ago": null,
             "integrity_verdict": null,
             "integrity_height": null
         }])
@@ -243,6 +245,8 @@ async fn nodes_is_a_current_view_of_the_pool() {
     // load the atomics again, not serve a cached snapshot.
     let provider = service.pool.snapshot()[0].clone();
     provider.record_health(false, 3, HealthSignal::Traffic);
+    provider.record_timed_read(Duration::from_millis(31), 2);
+    provider.record_timed_read(Duration::from_millis(18), 2);
     let before_flip: serde_json::Value = client
         .get(format!("{admin}/nodes"))
         .send()
@@ -295,6 +299,8 @@ async fn nodes_is_a_current_view_of_the_pool() {
     assert_eq!(node["served_total"], 2);
     assert_eq!(node["transport_failures"], 1);
     assert_eq!(node["last_probe_ms"], 7);
+    assert_eq!(node["timed_read_floor_ms"], 18);
+    assert!(node["last_timed_read_secs_ago"].is_u64());
 
     service.shutdown().await;
 }

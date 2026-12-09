@@ -2822,6 +2822,7 @@ async fn checked() -> Checked {
         },
         Duration::from_millis(500),
         Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        Arc::new(lb::sample_keys::SampleKeys::default()),
     ));
     let agent = Arc::new(
         start(&chain, &config, &pool)

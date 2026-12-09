@@ -22,6 +22,7 @@ use lb::{
     config,
     integrity::{IntegrityChecker, Verdict},
     pool::{HealthSignal, Pool, Provider},
+    sample_keys::SampleKeys,
 };
 use tokio::sync::watch;
 
@@ -95,6 +96,16 @@ fn checker(
     chain: &FakeChain,
     ready: &Arc<AtomicBool>,
 ) -> IntegrityChecker<FakeChain> {
+    checker_with_keys(pool, chain, ready, SampleKeys::default())
+}
+
+/// A checker on a page of keys of the test's own.
+fn checker_with_keys(
+    pool: &Arc<Pool>,
+    chain: &FakeChain,
+    ready: &Arc<AtomicBool>,
+    keys: SampleKeys,
+) -> IntegrityChecker<FakeChain> {
     IntegrityChecker::new(
         pool.clone(),
         reqwest::Client::new(),
@@ -105,6 +116,7 @@ fn checker(
         },
         ATTEMPT_TIMEOUT,
         ready.clone(),
+        Arc::new(keys),
     )
 }
 
@@ -693,6 +705,7 @@ async fn rounds_keep_the_configured_cadence_and_stop_at_shutdown() {
         },
         ATTEMPT_TIMEOUT,
         fleet.ready.clone(),
+        Arc::new(SampleKeys::default()),
     );
     let (stop, shutdown) = watch::channel(false);
     let task = tokio::spawn(Arc::new(checker).run(shutdown));
@@ -931,7 +944,8 @@ async fn a_chain_with_no_live_entity_skips_the_round() {
 async fn the_page_of_keys_is_read_once_per_interval() {
     let fleet = fleet(1).await;
     let interval = Duration::from_millis(200);
-    let checker = checker(&fleet.pool, &fleet.chain, &fleet.ready).with_key_page_interval(interval);
+    let keys = SampleKeys::new(interval);
+    let checker = checker_with_keys(&fleet.pool, &fleet.chain, &fleet.ready, keys);
     for _ in 0..3 {
         checker.round().await;
     }
@@ -945,7 +959,8 @@ async fn the_page_of_keys_is_read_once_per_interval() {
 async fn a_page_read_that_fails_keeps_the_page_and_is_tried_again() {
     let fleet = fleet(1).await;
     let interval = Duration::from_millis(100);
-    let checker = checker(&fleet.pool, &fleet.chain, &fleet.ready).with_key_page_interval(interval);
+    let keys = SampleKeys::new(interval);
+    let checker = checker_with_keys(&fleet.pool, &fleet.chain, &fleet.ready, keys);
     checker.round().await;
     assert_eq!(fleet.chain.page_reads(), 1);
 

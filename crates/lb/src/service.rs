@@ -20,7 +20,9 @@ use crate::{
         admission::Agreements,
         agent::{self, Agent},
     },
-    monitor, pool, proxy, stats,
+    monitor, pool, proxy,
+    sample_keys::SampleKeys,
+    stats,
 };
 
 /// The agent reads pages of records, heavier than a probe's one number.
@@ -153,6 +155,7 @@ pub async fn start_with<R: ChainReader + 'static, W: ChainWriter + 'static>(
                 integrity.clone(),
                 config.proxy.attempt_timeout,
                 ready.clone(),
+                Arc::new(SampleKeys::default()),
             )))
         }
         _ => {

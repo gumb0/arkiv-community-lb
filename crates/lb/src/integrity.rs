@@ -52,7 +52,7 @@ use crate::{
     },
     config,
     pool::{Pool, Provider},
-    sample_keys::{KEY_PAGE_INTERVAL, SampleKey, SampleKeys},
+    sample_keys::{SampleKey, SampleKeys},
 };
 
 /// Provider reads in flight at once, the probe sweep's bound.
@@ -274,6 +274,7 @@ impl<R: ChainReader> IntegrityChecker<R> {
         config: config::Integrity,
         attempt_timeout: Duration,
         ready: Arc<AtomicBool>,
+        keys: Arc<SampleKeys>,
     ) -> Self {
         Self {
             pool,
@@ -282,15 +283,8 @@ impl<R: ChainReader> IntegrityChecker<R> {
             config,
             attempt_timeout,
             ready,
-            keys: Arc::new(SampleKeys::new(KEY_PAGE_INTERVAL)),
+            keys,
         }
-    }
-
-    /// The page of keys read again this often instead of daily. For
-    /// tests, which cannot wait a day.
-    pub fn with_key_page_interval(mut self, interval: Duration) -> Self {
-        self.keys = Arc::new(SampleKeys::new(interval));
-        self
     }
 
     /// Rounds until shutdown: the first as soon as the boot window

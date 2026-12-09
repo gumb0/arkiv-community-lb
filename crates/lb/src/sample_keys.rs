@@ -16,7 +16,7 @@ use crate::chain::{
 /// read costs the reference as much as a sample, a page goes stale
 /// only as its entities expire, which the pick already skips, and two
 /// hundred keys hold long-lived records enough for a day.
-pub const KEY_PAGE_INTERVAL: Duration = Duration::from_secs(24 * 3600);
+const KEY_PAGE_INTERVAL: Duration = Duration::from_secs(24 * 3600);
 
 /// A key on the page, with the heights of its entity's creation and
 /// last write, and its expiry.
@@ -44,7 +44,15 @@ pub struct SampleKeys {
     interval: Duration,
 }
 
+impl Default for SampleKeys {
+    fn default() -> Self {
+        Self::new(KEY_PAGE_INTERVAL)
+    }
+}
+
 impl SampleKeys {
+    /// A page read again every `interval` instead of daily. For tests,
+    /// which cannot wait a day.
     pub fn new(interval: Duration) -> Self {
         Self {
             page: Mutex::new(Page::default()),

@@ -59,6 +59,12 @@ minutes. A provider cannot tell when its next timed read comes.
 The first timed read waits for the page of entities, which the integrity
 check reads in its first round after a start.
 
+A start forgets what was measured before it. So once the page is there,
+every healthy provider gets a whole window of timed reads in a row,
+`admission_interval` apart, and its window is full within about half a
+minute with the default values. After that the schedule above takes
+over.
+
 ## What the LB keeps
 
 The answer times of each provider's last `window` timed reads. `/nodes`

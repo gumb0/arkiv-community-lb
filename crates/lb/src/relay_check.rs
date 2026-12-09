@@ -142,6 +142,7 @@ impl RelayChecker {
     pub async fn run(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
         let mut tick = tokio::time::interval(TICK);
         let mut schedule = Schedule::new(self.config.interval);
+        let mut started = false;
         loop {
             tokio::select! {
                 _ = tick.tick() => {}
@@ -150,24 +151,61 @@ impl RelayChecker {
             // The integrity check reads the page, in its first round
             // after the boot window. Until then there is no key to ask
             // for, and no provider gets a place in the schedule.
-            if self.keys.loaded() {
-                self.send_due(&mut schedule);
+            if !self.keys.loaded() {
+                continue;
+            }
+            // A start forgets the windows, and filling them at the
+            // schedule's pace would leave every provider unjudged for
+            // `window` intervals.
+            if !started {
+                started = true;
+                for provider in self.healthy() {
+                    let checker = self.clone();
+                    tokio::spawn(async move { checker.burst(provider).await });
+                }
+            }
+            self.send_due(&mut schedule);
+        }
+    }
+
+    /// The providers that get timed reads. Health alone decides: a
+    /// provider out on a relay verdict has no other way back, and one
+    /// out on an integrity verdict keeps its window current for its
+    /// return.
+    fn healthy(&self) -> Vec<Arc<Provider>> {
+        self.pool
+            .snapshot()
+            .iter()
+            .filter(|provider| provider.healthy())
+            .cloned()
+            .collect()
+    }
+
+    /// A whole window of timed reads for one provider, one after the
+    /// other, `admission_interval` apart: what fills a window that is
+    /// empty. With no page read yet it sends nothing.
+    pub async fn burst(&self, provider: Arc<Provider>) {
+        if !self.keys.loaded() {
+            return;
+        }
+        for read in 0..self.config.window {
+            if read > 0 {
+                tokio::time::sleep(self.config.admission_interval).await;
+            }
+            // With no key free this read is left out, like a read that
+            // got no answer.
+            let Some(claim) = self.in_flight.claim(&self.keys, provider.clone()) else {
+                continue;
+            };
+            if let Some(time) = timed_read(&self.client, claim).await {
+                provider.record_timed_read(time, self.config.window);
             }
         }
     }
 
     /// Sends a timed read to every provider that is due one.
     fn send_due(&self, schedule: &mut Schedule) {
-        // Health alone decides who is read: a provider out on a relay
-        // verdict has no other way back, and one out on an integrity
-        // verdict keeps its window current for its return.
-        let providers: Vec<Arc<Provider>> = self
-            .pool
-            .snapshot()
-            .iter()
-            .filter(|provider| provider.healthy())
-            .cloned()
-            .collect();
+        let providers = self.healthy();
         let ids: Vec<&str> = providers
             .iter()
             .map(|provider| provider.id.as_str())

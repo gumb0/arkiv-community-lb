@@ -210,6 +210,8 @@ const TICK: Duration = Duration::from_millis(200);
 /// 100 to 300 ms come out as 200 or 400 ms.
 const INTERVAL: Duration = Duration::from_millis(200);
 const WINDOW: usize = 3;
+/// The gap between the reads of a burst.
+const ADMISSION_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Two fake providers on one chain, both healthy in the pool, a page of
 /// keys not read yet, and the relay check's task running over them.
@@ -222,7 +224,7 @@ struct Fleet {
     task: tokio::task::JoinHandle<()>,
 }
 
-async fn fleet() -> Fleet {
+async fn fleet(interval: Duration, admission_interval: Duration) -> Fleet {
     let chain = FakeChain::new(Address::ZERO, CHAIN_ID);
     chain.advance(200);
     for _ in 0..4 {
@@ -249,8 +251,9 @@ async fn fleet() -> Fleet {
         reqwest::Client::new(),
         keys.clone(),
         config::RelayCheck {
-            interval: INTERVAL,
+            interval,
             window: WINDOW,
+            admission_interval,
             ..config::RelayCheck::default()
         },
     ));
@@ -292,7 +295,7 @@ impl Fleet {
 
 #[tokio::test]
 async fn no_timed_read_goes_out_before_the_page_is_read() {
-    let fleet = fleet().await;
+    let fleet = fleet(INTERVAL, ADMISSION_INTERVAL).await;
     tokio::time::sleep(INTERVAL * 5).await;
     assert_eq!(fleet.reads(0) + fleet.reads(1), 0, "no key to ask for");
     fleet.read_page().await;
@@ -303,7 +306,7 @@ async fn no_timed_read_goes_out_before_the_page_is_read() {
 
 #[tokio::test]
 async fn a_healthy_provider_is_read_about_once_an_interval() {
-    let fleet = fleet().await;
+    let fleet = fleet(INTERVAL, ADMISSION_INTERVAL).await;
     fleet.pool.snapshot()[1].set_health(false);
     fleet.read_page().await;
     let watched = INTERVAL * 15;
@@ -315,17 +318,38 @@ async fn a_healthy_provider_is_read_about_once_an_interval() {
     let longest_wait = INTERVAL * 3 / 2 + TICK;
     let fewest = (watched.as_millis() / longest_wait.as_millis()) as usize - 1;
     let most = (watched.as_millis() / shortest_wait.as_millis()) as usize + 1;
-    let reads = fleet.reads(0);
+    // The burst at the start is on top of the schedule's reads.
+    let reads = fleet.reads(0) - WINDOW;
     assert!(
         (fewest..=most).contains(&reads),
         "{reads} reads, expected {fewest} to {most}"
     );
     assert_eq!(fleet.reads(1), 0, "an unhealthy provider is not read");
+    assert_eq!(fleet.pool.snapshot()[1].last_timed_read(), None);
+    fleet.shutdown().await;
+}
+
+#[tokio::test]
+async fn every_healthy_provider_gets_a_burst_once_the_page_is_read() {
+    // An interval no schedule read fits into, so every read counted
+    // here is the burst's.
+    let fleet = fleet(Duration::from_secs(3600), ADMISSION_INTERVAL).await;
+    fleet.pool.snapshot()[1].set_health(false);
+    fleet.read_page().await;
+    // Waits for the window to be full, which is after the burst's last
+    // answer. The limit is far below the interval, so the schedule
+    // cannot have filled it.
     let snapshot = fleet.pool.snapshot();
-    assert!(
-        snapshot[0].timed_read_floor_ms().is_some(),
-        "a whole window"
-    );
-    assert_eq!(snapshot[1].last_timed_read(), None);
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while snapshot[0].timed_read_floor_ms().is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the burst fills the window");
+    assert_eq!(fleet.reads(0), WINDOW, "one whole window");
+    assert_eq!(fleet.reads(1), 0, "an unhealthy provider gets no burst");
+    tokio::time::sleep(ADMISSION_INTERVAL * WINDOW as u32).await;
+    assert_eq!(fleet.reads(0), WINDOW, "one burst, and then the schedule");
     fleet.shutdown().await;
 }

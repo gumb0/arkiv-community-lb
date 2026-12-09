@@ -112,8 +112,9 @@ no separate snapshot or cache.
   last timed reads, the relay check's reads, in whole milliseconds. It
   is `null` until the provider has a whole window of them, and stays
   `null` when the relay check is off.
-- `last_timed_read_secs_ago` is how long ago the provider last
-  answered a timed read; `null` before the first answer.
+- `last_timed_read_secs_ago` is how long ago a timed read's time was
+  last recorded for the provider, a read that ran into its timeout
+  included; `null` before the first.
 - `integrity_verdict` is the last integrity verdict (`match`, `stale`,
   `divergence`, `unknown`) and `integrity_height` the height it was
   given at; both `null` before any round has judged the provider.

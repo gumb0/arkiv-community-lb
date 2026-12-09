@@ -288,7 +288,7 @@ struct NodeView {
     /// The fastest answer among the last timed reads; null until the
     /// window is full.
     timed_read_floor_ms: Option<u32>,
-    /// Null until a timed read was answered.
+    /// Null until a timed read's time was recorded.
     last_timed_read_secs_ago: Option<u64>,
     /// The last integrity verdict and the height it was given at;
     /// null before any round has judged the provider.

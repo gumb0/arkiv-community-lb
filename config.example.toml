@@ -181,13 +181,10 @@ confirm_after = "30s"
 # so only the integrity check catches a provider that answers without
 # the data. Without this section there are no timed reads. It finds
 # providers that forward requests to a public endpoint instead of
-# running a node: each
-# provider gets timed reads, and a provider whose answers never come
-# back faster than the official RPC's delay is judged a relay. A timed
-# read that comes back to this LB's own public listener marks its
-# provider at once. The second catch works as soon as the section is
-# on; the first catches relays to the official RPC only once that
-# endpoint adds its delay to every anonymous read.
+# running a node: each provider gets timed reads, and a provider whose
+# answers never come back faster than the official RPC's delay is
+# judged a relay. That catches relays to the official RPC only once
+# that endpoint adds its delay to every anonymous read.
 [relay_check]
 # The delay the official RPC adds to every anonymous read; must be
 # the same value. A provider whose fastest timed read over a whole

@@ -28,7 +28,7 @@ answers are never faster than that delay.
 
 ## What is measured
 
-A timed read is an `arkiv_getEntity` for one live entity, sent to one
+A timed read is an `arkiv_getEntity` for one entity, sent to one
 provider through its tunnel, the way a client's request is forwarded.
 The LB measures the time until the whole answer has arrived.
 
@@ -36,8 +36,10 @@ The LB measures the time until the whole answer has arrived.
   from its state in one lookup, so its time is the round trip and little
   else. A query's time depends on the query.
 - **Which entity.** A key from a page of live entities that the
-  integrity check reads from the reference. A key is in use by one timed
-  read at a time.
+  integrity check reads from the reference. The page is kept for a day,
+  so an entity on it can have expired by the time it is asked for; the
+  answer is timed all the same. A key is in use by one timed read at a
+  time.
 - **What the request looks like.** The request a client's SDK sends, in
   the same shape, with no header that marks it. A provider should not be
   able to answer timed reads one way and client traffic another.
@@ -69,8 +71,7 @@ over.
 
 The answer times of each provider's last `window` timed reads. `/nodes`
 shows the fastest of them once the window is full, and how long ago the
-provider last answered a timed read
-([PROXY.md](PROXY.md#admin-node-view)).
+last one was recorded ([PROXY.md](PROXY.md#admin-node-view)).
 
 The fastest answer is the number that matters. A node sometimes answers
 slowly, when its line or its host is busy, but it also answers fast. A

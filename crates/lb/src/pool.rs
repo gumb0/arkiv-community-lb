@@ -109,7 +109,7 @@ pub struct Provider {
 }
 
 /// The answer times of a provider's last timed reads, in ms, oldest
-/// first, and when the last one came.
+/// first, and when the last one was recorded.
 #[derive(Debug, Default)]
 struct TimedReads {
     times: VecDeque<u32>,
@@ -319,7 +319,7 @@ impl Provider {
         reads.times.iter().copied().min()
     }
 
-    /// How long ago the last timed read was answered.
+    /// How long ago the last timed read's time was recorded.
     pub fn last_timed_read(&self) -> Option<Duration> {
         self.timed_reads().last.map(|last| last.elapsed())
     }

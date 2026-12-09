@@ -251,8 +251,8 @@ impl Schedule {
         }
     }
 
-    /// Makes the schedule match the pool, whose members are `ids`: a
-    /// provider gone from it is forgotten, and a new one gets its first
+    /// Makes the schedule match `ids`, the healthy providers: one no
+    /// longer among them is forgotten, and a new one gets its first
     /// time.
     fn set_providers(&mut self, now: Instant, ids: &[&str]) {
         self.next_read.retain(|id, _| ids.contains(&id.as_str()));
@@ -330,14 +330,14 @@ mod tests {
     }
 
     #[test]
-    fn a_provider_gone_from_the_pool_leaves_the_schedule() {
+    fn a_provider_no_longer_healthy_leaves_the_schedule() {
         let mut schedule = Schedule::new(INTERVAL);
         let start = Instant::now();
         schedule.set_providers(start, &["a", "b"]);
         let late = start + INTERVAL * 3 / 2;
         schedule.set_providers(late, &["b"]);
         assert_eq!(schedule.due(late), ["b"]);
-        // Back in the pool, "a" is new again and waits.
+        // Healthy again, "a" is new and waits.
         schedule.set_providers(late, &["a", "b"]);
         assert_eq!(schedule.due(late), ["b"]);
     }

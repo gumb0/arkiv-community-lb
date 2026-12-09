@@ -6,9 +6,19 @@
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
 };
 
-use crate::{chain::records::EntityKey, pool::Provider, sample_keys::SampleKeys};
+use crate::{
+    chain::{
+        reader::{ReadError, Reader},
+        records::EntityKey,
+    },
+    config::TIMED_READ_TIMEOUT,
+    integrity::RESPONSE_CAP,
+    pool::Provider,
+    sample_keys::SampleKeys,
+};
 
 /// The keys of the timed reads under way, each with the provider it was
 /// sent to. A key is in flight at one provider at most, so a key seen
@@ -30,10 +40,11 @@ impl InFlight {
         // get the same key.
         let mut reads = self.reads();
         let key = keys.pick(|sample| !reads.contains_key(&sample.key))?;
-        reads.insert(key, provider);
+        reads.insert(key, provider.clone());
         Some(Claim {
             in_flight: self.clone(),
             key,
+            provider,
         })
     }
 
@@ -48,6 +59,7 @@ impl InFlight {
 pub struct Claim {
     in_flight: Arc<InFlight>,
     key: EntityKey,
+    provider: Arc<Provider>,
 }
 
 impl Claim {
@@ -59,5 +71,36 @@ impl Claim {
 impl Drop for Claim {
     fn drop(&mut self) {
         self.in_flight.reads().remove(&self.key);
+    }
+}
+
+/// Reads the claimed key from its provider and says how long the answer
+/// took; `None` when the provider did not answer. The key leaves flight
+/// when the read ends.
+pub async fn timed_read(client: &reqwest::Client, claim: Claim) -> Option<Duration> {
+    let reader = Reader::new(
+        client.clone(),
+        claim.provider.url.clone(),
+        None,
+        TIMED_READ_TIMEOUT,
+    )
+    .with_response_cap(RESPONSE_CAP);
+    let started = Instant::now();
+    let result = reader.entity(claim.key).await;
+    let took = started.elapsed();
+    let error = match result {
+        Ok(_) => return Some(took),
+        Err(error) => error,
+    };
+    tracing::debug!(provider = %claim.provider.id, %error, "relay check: a timed read failed");
+    match error {
+        // An answer that would come later still is a slow answer, so a
+        // provider cannot stay unjudged by never answering in time.
+        ReadError::Transport(error) if error.is_timeout() => Some(TIMED_READ_TIMEOUT),
+        // Nothing answered, or the tunnel did in place of the node.
+        ReadError::Transport(_) | ReadError::Status(_) => None,
+        // Any answer counts by its time: whether it is right is for the
+        // integrity check to say.
+        ReadError::Rpc { .. } | ReadError::Unexpected(_) | ReadError::TooLarge { .. } => Some(took),
     }
 }

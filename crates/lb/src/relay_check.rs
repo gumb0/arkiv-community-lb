@@ -104,3 +104,112 @@ pub async fn timed_read(client: &reqwest::Client, claim: Claim) -> Option<Durati
         ReadError::Rpc { .. } | ReadError::Unexpected(_) | ReadError::TooLarge { .. } => Some(took),
     }
 }
+
+/// When each provider's next timed read is due.
+#[allow(dead_code)]
+struct Schedule {
+    interval: Duration,
+    /// When each provider's next timed read goes out, by provider id.
+    next_read: HashMap<String, Instant>,
+}
+
+#[allow(dead_code)]
+impl Schedule {
+    fn new(interval: Duration) -> Self {
+        Self {
+            interval,
+            next_read: HashMap::new(),
+        }
+    }
+
+    /// Makes the schedule match the pool, whose members are `ids`: a
+    /// provider gone from it is forgotten, and a new one gets its first
+    /// time.
+    fn set_providers(&mut self, now: Instant, ids: &[&str]) {
+        self.next_read.retain(|id, _| ids.contains(&id.as_str()));
+        for id in ids {
+            if !self.next_read.contains_key(*id) {
+                // A new provider waits like any other, so the first
+                // reads of providers that came together do not go out
+                // together.
+                let at = now + self.wait();
+                self.next_read.insert((*id).to_string(), at);
+            }
+        }
+    }
+
+    /// The providers whose timed read is due. A provider stays due
+    /// until `read_sent`.
+    fn due(&self, now: Instant) -> Vec<String> {
+        self.next_read
+            .iter()
+            .filter(|(_, at)| **at <= now)
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// A timed read went out to `id` at `now`: the next is one wait
+    /// later.
+    fn read_sent(&mut self, id: &str, now: Instant) {
+        let at = now + self.wait();
+        if let Some(next_read) = self.next_read.get_mut(id) {
+            *next_read = at;
+        }
+    }
+
+    /// The interval, half as long to half as long again, at random: a
+    /// provider cannot tell when its next timed read comes.
+    fn wait(&self) -> Duration {
+        self.interval.mul_f64(rand::random_range(0.5..1.5))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const INTERVAL: Duration = Duration::from_secs(600);
+
+    #[test]
+    fn a_new_provider_is_due_after_half_to_one_and_a_half_intervals() {
+        for _ in 0..100 {
+            let mut schedule = Schedule::new(INTERVAL);
+            let start = Instant::now();
+            schedule.set_providers(start, &["a"]);
+            assert!(schedule.due(start).is_empty(), "not at once");
+            let early = start + INTERVAL / 2 - Duration::from_secs(1);
+            assert!(schedule.due(early).is_empty());
+            let late = start + INTERVAL * 3 / 2;
+            assert_eq!(schedule.due(late), ["a"]);
+        }
+    }
+
+    #[test]
+    fn a_provider_stays_due_until_its_read_is_sent() {
+        let mut schedule = Schedule::new(INTERVAL);
+        let start = Instant::now();
+        schedule.set_providers(start, &["a"]);
+        let late = start + INTERVAL * 3 / 2;
+        assert_eq!(schedule.due(late), ["a"]);
+        schedule.set_providers(late, &["a"]);
+        assert_eq!(schedule.due(late), ["a"], "its time is kept");
+        schedule.read_sent("a", late);
+        assert!(schedule.due(late).is_empty());
+        let early = late + INTERVAL / 2 - Duration::from_secs(1);
+        assert!(schedule.due(early).is_empty());
+        assert_eq!(schedule.due(late + INTERVAL * 3 / 2), ["a"]);
+    }
+
+    #[test]
+    fn a_provider_gone_from_the_pool_leaves_the_schedule() {
+        let mut schedule = Schedule::new(INTERVAL);
+        let start = Instant::now();
+        schedule.set_providers(start, &["a", "b"]);
+        let late = start + INTERVAL * 3 / 2;
+        schedule.set_providers(late, &["b"]);
+        assert_eq!(schedule.due(late), ["b"]);
+        // Back in the pool, "a" is new again and waits.
+        schedule.set_providers(late, &["a", "b"]);
+        assert_eq!(schedule.due(late), ["b"]);
+    }
+}

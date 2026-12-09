@@ -177,9 +177,11 @@ interval = "30m"
 confirm_after = "30s"
 
 # The relay check runs when this section is present, and needs the
-# reference endpoint (ARKIV_RPC_URL) as integrity does; without the
-# section there are no timed reads. It finds providers that forward
-# requests to a public endpoint instead of running a node: each
+# [integrity] section too: it times answers and does not read them,
+# so only the integrity check catches a provider that answers without
+# the data. Without this section there are no timed reads. It finds
+# providers that forward requests to a public endpoint instead of
+# running a node: each
 # provider gets timed reads, and a provider whose answers never come
 # back faster than the official RPC's delay is judged a relay. A timed
 # read that comes back to this LB's own public listener marks its

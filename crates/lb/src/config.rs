@@ -41,7 +41,7 @@ pub struct Config {
     /// alone. Present, it needs the reference endpoint too.
     pub integrity: Option<Integrity>,
     /// Absent: no timed reads, and no provider is judged a relay.
-    /// Present, it needs the reference endpoint too.
+    /// Present, it needs `integrity` too.
     pub relay_check: Option<RelayCheck>,
     pub stats: Stats,
     pub providers: Vec<Provider>,
@@ -479,6 +479,14 @@ impl Config {
         }
         if let Some(relay_check) = &self.relay_check {
             relay_check.validate()?;
+            if self.integrity.is_none() {
+                return Err(ConfigError::Invalid(
+                    "[relay_check] needs [integrity]: the relay check times answers and does not \
+                     read them, so only the integrity check catches a provider that answers \
+                     without the data"
+                        .to_owned(),
+                ));
+            }
         }
         Ok(())
     }
@@ -693,7 +701,7 @@ mod tests {
 
     #[test]
     fn the_relay_check_section_yields_the_settled_defaults() {
-        let config = parse("[relay_check]\n").expect("an empty section is valid");
+        let config = parse("[integrity]\n[relay_check]\n").expect("an empty section is valid");
         let relay_check = config.relay_check.expect("the section is there");
         assert_eq!(relay_check.delay, Duration::from_millis(150));
         assert_eq!(relay_check.interval, Duration::from_secs(10 * 60));
@@ -702,29 +710,36 @@ mod tests {
     }
 
     #[test]
+    fn a_relay_check_section_without_integrity_is_refused() {
+        let error = parse("[relay_check]\n").expect_err("must refuse");
+        assert!(error.to_string().contains("needs [integrity]"), "{error}");
+    }
+
+    #[test]
     fn an_unknown_relay_check_key_is_an_error() {
-        let error = parse("[relay_check]\ndelai = \"150ms\"\n").expect_err("must refuse");
+        let error =
+            parse("[integrity]\n[relay_check]\ndelai = \"150ms\"\n").expect_err("must refuse");
         assert!(rendered(&error).contains("delai"), "{error}");
     }
 
     #[test]
     fn relay_check_durations_must_be_positive() {
         for field in ["delay", "interval", "admission_interval"] {
-            let error =
-                parse(&format!("[relay_check]\n{field} = \"0s\"\n")).expect_err("must refuse");
+            let error = parse(&format!("[integrity]\n[relay_check]\n{field} = \"0s\"\n"))
+                .expect_err("must refuse");
             assert!(error.to_string().contains(field), "{error}");
         }
     }
 
     #[test]
     fn an_empty_relay_check_window_is_refused() {
-        let error = parse("[relay_check]\nwindow = 0\n").expect_err("must refuse");
+        let error = parse("[integrity]\n[relay_check]\nwindow = 0\n").expect_err("must refuse");
         assert!(error.to_string().contains("window"), "{error}");
     }
 
     #[test]
     fn a_delay_as_long_as_the_timeout_is_refused() {
-        let error = parse("[relay_check]\ndelay = \"2s\"\n").expect_err("must refuse");
+        let error = parse("[integrity]\n[relay_check]\ndelay = \"2s\"\n").expect_err("must refuse");
         assert!(error.to_string().contains("timeout"), "{error}");
     }
 

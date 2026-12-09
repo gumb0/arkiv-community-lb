@@ -63,11 +63,6 @@ pub enum StartError {
          against the reference"
     )]
     IntegrityNeedsReference,
-    #[error(
-        "[relay_check] is configured but ARKIV_RPC_URL is not set: timed reads sample their \
-         keys from the reference"
-    )]
-    RelayCheckNeedsReference,
     #[error("the marketplace agent could not start")]
     Marketplace(#[source] agent::StartError),
     #[error("health.chain_id is {configured}, but the sidecar writes to chain {actual}")]
@@ -126,9 +121,6 @@ pub async fn start_with<R: ChainReader + 'static, W: ChainWriter + 'static>(
     // parse.
     if config.integrity.is_some() && config.reference.is_none() {
         return Err(StartError::IntegrityNeedsReference);
-    }
-    if config.relay_check.is_some() && config.reference.is_none() {
-        return Err(StartError::RelayCheckNeedsReference);
     }
     let pool = Arc::new(pool::Pool::new(&config.providers)?);
     // One client for everything outbound to providers — forwards,

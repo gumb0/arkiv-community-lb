@@ -112,6 +112,36 @@ async fn a_timed_read_carries_no_key_and_leaves_the_entry_alone() {
     assert_eq!(setup.provider.health_streak.load(Ordering::Relaxed), 0);
 }
 
+/// The SDK's client writes `jsonrpc`, `id`, `method`, `params`, in
+/// that order and with no spaces, and counts its ids up.
+#[tokio::test]
+async fn a_timed_read_is_the_request_the_sdk_sends() {
+    let setup = setup(1).await;
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let claim = setup
+            .in_flight
+            .claim(&setup.keys, setup.provider.clone())
+            .expect("a key");
+        let key = claim.key();
+        timed_read(&setup.client, claim).await.expect("an answer");
+        let body = setup.fake.last_body.lock().expect("last body").clone();
+        let body = std::str::from_utf8(&body).expect("text").to_string();
+        let (head, rest) = body
+            .strip_prefix(r#"{"jsonrpc":"2.0","id":"#)
+            .and_then(|rest| rest.split_once(','))
+            .unwrap_or_else(|| panic!("{body}"));
+        ids.push(head.parse::<u64>().expect("a number"));
+        assert_eq!(
+            rest,
+            format!(r#""method":"arkiv_getEntity","params":["{key:#x}"]}}"#)
+        );
+    }
+    // Other tests in this binary read too, so the ids need not be
+    // neighbours.
+    assert!(ids[0] < ids[1], "{ids:?}");
+}
+
 #[tokio::test]
 async fn a_key_is_in_flight_until_its_read_ends() {
     let setup = setup(1).await;

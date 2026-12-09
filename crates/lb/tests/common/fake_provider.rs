@@ -42,6 +42,8 @@ pub struct FakeProvider {
     pub requests: AtomicU64,
     /// The last `Authorization` header seen, if any request carried one.
     pub authorization: std::sync::Mutex<Option<String>>,
+    /// The body of the last request, as it arrived.
+    pub last_body: std::sync::Mutex<Bytes>,
     /// The chain it serves. A provider made by id gets a chain of its
     /// own that nothing else writes to; one made on a shared chain
     /// serves what the reference and the other providers see.
@@ -90,6 +92,7 @@ async fn serve(chain: FakeChain) -> (SocketAddr, Arc<FakeProvider>) {
         served: AtomicU64::new(0),
         requests: AtomicU64::new(0),
         authorization: std::sync::Mutex::new(None),
+        last_body: std::sync::Mutex::new(Bytes::new()),
         chain,
         blocks: AtomicU64::new(0),
         asked_keys: std::sync::Mutex::new(Vec::new()),
@@ -113,6 +116,7 @@ async fn serve(chain: FakeChain) -> (SocketAddr, Arc<FakeProvider>) {
             if state.down.load(Ordering::Relaxed) {
                 return (axum::http::StatusCode::SERVICE_UNAVAILABLE, "down").into_response();
             }
+            *state.last_body.lock().expect("last body") = body.clone();
             let request: Value = serde_json::from_slice(&body).expect("json request");
             let id = request.get("id").cloned().unwrap_or(Value::Null);
             if id != json!(0) {

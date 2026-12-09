@@ -2,11 +2,14 @@
 //! with its bearer key, for everything the LB reads from the chain —
 //! marketplace records, the entity count behind them, the head height.
 
-use std::time::Duration;
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
 
 use alloy_primitives::{Address, B256, U256};
 use reqwest::{Url, header};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::records::{ArkivEntity, AttributeValue, EntityKey, SCHEMA_VERSION, parse_u64};
@@ -216,6 +219,18 @@ pub enum ReadError {
     TooLarge { cap: usize },
 }
 
+/// The id of the next request, one counter for every reader.
+static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+
+/// A request, its fields in the order the SDK's client writes them.
+#[derive(Serialize)]
+struct Request<'a> {
+    jsonrpc: &'a str,
+    id: u64,
+    method: &'a str,
+    params: Value,
+}
+
 #[derive(Deserialize)]
 struct RpcResponse {
     result: Option<Value>,
@@ -362,11 +377,17 @@ impl Reader {
     }
 
     async fn call(&self, method: &str, params: Value) -> Result<Value, ReadError> {
-        // A random id, so a provider cannot tell the LB's own reads from
-        // a client's by it; the probes keep id 0, and nothing here reads
-        // the id back.
-        let id: u32 = rand::random_range(1..u32::MAX);
-        let body = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+        // The request the SDK's client sends, field for field, so a
+        // provider cannot tell the LB's own reads from a client's: the
+        // SDK numbers its requests from one counter for the process.
+        // From 1, since the probes keep id 0; nothing here reads the id
+        // back.
+        let body = Request {
+            jsonrpc: "2.0",
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            method,
+            params,
+        };
         let mut request = self
             .client
             .post(self.url.clone())

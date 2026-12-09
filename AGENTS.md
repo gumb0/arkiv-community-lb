@@ -101,6 +101,16 @@ first-class concern, not an add-on.
   fails is unknown for that round, never a health tick, and never a pass.
   An answer over the checker's size cap is a divergence, not a failed
   read: the reference's answer to the same read fits with room to spare.
+- **The relay check is a third task beside the Monitor and the integrity
+  checker** (`docs/RELAY_CHECK.md`). It sends each healthy provider
+  timed reads on a schedule of its own and records their answer times
+  on the entry through `record_timed_read`. It measures time and never
+  reads an answer: content is the integrity check's. A timed read is
+  the request a client's SDK sends, in the same shape, so a provider
+  cannot tell one from client traffic; it is not counted as served and
+  is no health tick. The two checks share one page of sample keys,
+  made by the service: the integrity checker alone reads it from the
+  reference, and the relay check only takes keys from it.
 - **LB-generated JSON-RPC errors** use codes −32050…−32054 and every message
   starts with `lb: ` — the prefix is applied in `jsonrpc.rs` and nowhere
   else. Standard codes (−32700, −32601, …) are always a provider's answer;

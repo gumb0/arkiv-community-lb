@@ -1,0 +1,77 @@
+# Relay check — how a provider that runs no node is found
+
+**Scope:** how the LB tells a provider that runs a node from one that
+passes requests on to a public endpoint. Whether a provider's answers
+are right is the integrity check's question, in
+[INTEGRITY.md](INTEGRITY.md); whether it answers at all is health, in
+[PROXY.md](PROXY.md). Vocabulary: a *relay* is a provider that forwards
+what it receives to another endpoint and returns that endpoint's answer;
+a *timed read* is one request of this check, whose answer time is
+measured.
+
+**Status:** the check measures and shows what it measured. It takes no
+provider out of rotation yet.
+
+## Why it exists
+
+Providers are paid per request, and a request is cheapest to serve by
+not serving it: a provider can pass every request on to the official
+Arkiv RPC endpoint and return what comes back. Its answers are right, so
+the integrity check passes, and it answers, so health passes. But it
+adds nothing to the network: the endpoint it leans on is the one the
+community endpoint is meant to stand beside.
+
+What gives a relay away is time. A node answers from its own state. A
+relay's answer waits on the endpoint it forwards to, and the official
+endpoint holds every anonymous read for a fixed delay, so a relay's
+answers are never faster than that delay.
+
+## What is measured
+
+A timed read is an `arkiv_getEntity` for one live entity, sent to one
+provider through its tunnel, the way a client's request is forwarded.
+The LB measures the time until the whole answer has arrived.
+
+- **Why `arkiv_getEntity`.** It is a read by key that a node answers
+  from its state in one lookup, so its time is the round trip and little
+  else. A query's time depends on the query.
+- **Which entity.** A key from a page of live entities that the
+  integrity check reads from the reference. A key is in use by one timed
+  read at a time.
+- **What the request looks like.** The request a client's SDK sends, in
+  the same shape, with no header that marks it. A provider should not be
+  able to answer timed reads one way and client traffic another.
+- **What counts.** Any answer counts by its time, whatever it says:
+  whether it is right is for the integrity check. No answer within two
+  seconds counts as two seconds. A provider that did not answer at all,
+  or whose tunnel answered in its place, gives no time.
+
+A timed read is not counted as a served request and does not touch the
+provider's health.
+
+## When a provider is read
+
+Every healthy provider gets timed reads, each on a schedule of its own:
+the wait before the next one is `interval` times a random factor
+between 0.5 and 1.5, so with the default of 10 minutes it is 5 to 15
+minutes. A provider cannot tell when its next timed read comes.
+
+The first timed read waits for the page of entities, which the integrity
+check reads in its first round after a start.
+
+## What the LB keeps
+
+The answer times of each provider's last `window` timed reads. `/nodes`
+shows the fastest of them once the window is full, and how long ago the
+provider last answered a timed read
+([PROXY.md](PROXY.md#admin-node-view)).
+
+The fastest answer is the number that matters. A node sometimes answers
+slowly, when its line or its host is busy, but it also answers fast. A
+relay never answers faster than the endpoint behind it.
+
+## Configuration
+
+The `[relay_check]` section of the config turns the check on; it needs
+the `[integrity]` section too. The fields are documented in
+`config.example.toml`.

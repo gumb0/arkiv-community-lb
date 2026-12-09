@@ -9,14 +9,16 @@ use std::{
     time::{Duration, Instant},
 };
 
+use tokio::sync::watch;
+
 use crate::{
     chain::{
         reader::{ReadError, Reader},
         records::EntityKey,
     },
-    config::TIMED_READ_TIMEOUT,
+    config::{self, TIMED_READ_TIMEOUT},
     integrity::RESPONSE_CAP,
-    pool::Provider,
+    pool::{Pool, Provider},
     sample_keys::SampleKeys,
 };
 
@@ -105,15 +107,104 @@ pub async fn timed_read(client: &reqwest::Client, claim: Claim) -> Option<Durati
     }
 }
 
+/// How often the task looks for providers whose timed read is due.
+const TICK: Duration = Duration::from_millis(200);
+
+/// The relay check's task: a timed read to every healthy provider, each
+/// on its own schedule.
+pub struct RelayChecker {
+    pool: Arc<Pool>,
+    /// The client the Proxy and the probes use, so a timed read goes
+    /// over a connection that is already open, as a client's read does.
+    client: reqwest::Client,
+    keys: Arc<SampleKeys>,
+    in_flight: Arc<InFlight>,
+    config: config::RelayCheck,
+}
+
+impl RelayChecker {
+    pub fn new(
+        pool: Arc<Pool>,
+        client: reqwest::Client,
+        keys: Arc<SampleKeys>,
+        config: config::RelayCheck,
+    ) -> Self {
+        Self {
+            pool,
+            client,
+            keys,
+            in_flight: Arc::default(),
+            config,
+        }
+    }
+
+    /// Timed reads until shutdown.
+    pub async fn run(self: Arc<Self>, mut shutdown: watch::Receiver<bool>) {
+        let mut tick = tokio::time::interval(TICK);
+        let mut schedule = Schedule::new(self.config.interval);
+        loop {
+            tokio::select! {
+                _ = tick.tick() => {}
+                _ = shutdown.changed() => return,
+            }
+            // The integrity check reads the page, in its first round
+            // after the boot window. Until then there is no key to ask
+            // for, and no provider gets a place in the schedule.
+            if self.keys.loaded() {
+                self.send_due(&mut schedule);
+            }
+        }
+    }
+
+    /// Sends a timed read to every provider that is due one.
+    fn send_due(&self, schedule: &mut Schedule) {
+        // Health alone decides who is read: a provider out on a relay
+        // verdict has no other way back, and one out on an integrity
+        // verdict keeps its window current for its return.
+        let providers: Vec<Arc<Provider>> = self
+            .pool
+            .snapshot()
+            .iter()
+            .filter(|provider| provider.healthy())
+            .cloned()
+            .collect();
+        let ids: Vec<&str> = providers
+            .iter()
+            .map(|provider| provider.id.as_str())
+            .collect();
+        let now = Instant::now();
+        schedule.set_providers(now, &ids);
+        for id in schedule.due(now) {
+            let Some(provider) = providers.iter().find(|provider| provider.id == id) else {
+                continue;
+            };
+            // With no key free the provider stays due, and the next
+            // tick tries again.
+            let Some(claim) = self.in_flight.claim(&self.keys, provider.clone()) else {
+                continue;
+            };
+            schedule.read_sent(&id, now);
+            // A task of its own, so a slow provider holds up nobody
+            // else's read.
+            let client = self.client.clone();
+            let provider = provider.clone();
+            let window = self.config.window;
+            tokio::spawn(async move {
+                if let Some(time) = timed_read(&client, claim).await {
+                    provider.record_timed_read(time, window);
+                }
+            });
+        }
+    }
+}
+
 /// When each provider's next timed read is due.
-#[allow(dead_code)]
 struct Schedule {
     interval: Duration,
     /// When each provider's next timed read goes out, by provider id.
     next_read: HashMap<String, Instant>,
 }
 
-#[allow(dead_code)]
 impl Schedule {
     fn new(interval: Duration) -> Self {
         Self {
@@ -157,7 +248,7 @@ impl Schedule {
         }
     }
 
-    /// The interval, half as long to half as long again, at random: a
+    /// The interval times a random factor between 0.5 and 1.5: a
     /// provider cannot tell when its next timed read comes.
     fn wait(&self) -> Duration {
         self.interval.mul_f64(rand::random_range(0.5..1.5))

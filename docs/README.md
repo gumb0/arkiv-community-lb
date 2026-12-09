@@ -32,6 +32,8 @@
   against.
 - [INTEGRITY.md](INTEGRITY.md) — how a provider serving wrong data is
   found, and what the checks cannot see.
+- [RELAY_CHECK.md](RELAY_CHECK.md) — how a provider that runs no node
+  and passes requests on to a public endpoint is found: timed reads.
 - [TUNNELING.md](TUNNELING.md) — how NAT'd providers reach the LB:
   the frp decision, admission by signature, the measurements.
 - [CHAIN_WRITER.md](CHAIN_WRITER.md) — the sidecar that signs the LB's

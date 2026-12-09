@@ -11,9 +11,10 @@ use lb::{
     chain::{records::Attributes, writer::Expiry},
     config::{self, TIMED_READ_TIMEOUT},
     pool::{Pool, Provider},
-    relay_check::{InFlight, timed_read},
+    relay_check::{InFlight, RelayChecker, timed_read},
     sample_keys::SampleKeys,
 };
+use tokio::sync::watch;
 
 mod common;
 use common::{
@@ -201,4 +202,130 @@ async fn a_page_never_read_gives_no_claim() {
             .claim(&unread, setup.provider.clone())
             .is_none()
     );
+}
+
+/// How often the task looks for due reads.
+const TICK: Duration = Duration::from_millis(200);
+/// The interval the task's tests run at. With the tick, the waits of
+/// 100 to 300 ms come out as 200 or 400 ms.
+const INTERVAL: Duration = Duration::from_millis(200);
+const WINDOW: usize = 3;
+
+/// Two fake providers on one chain, both healthy in the pool, a page of
+/// keys not read yet, and the relay check's task running over them.
+struct Fleet {
+    chain: FakeChain,
+    fakes: Vec<Arc<FakeProvider>>,
+    pool: Arc<Pool>,
+    keys: Arc<SampleKeys>,
+    stop: watch::Sender<bool>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+async fn fleet() -> Fleet {
+    let chain = FakeChain::new(Address::ZERO, CHAIN_ID);
+    chain.advance(200);
+    for _ in 0..4 {
+        chain.write_as(Address::ZERO, Attributes::default(), Expiry::Seconds(3600));
+    }
+    let mut fakes = Vec::new();
+    let mut entries = Vec::new();
+    for i in 0..2 {
+        let (addr, fake) = rpc_provider_on(&chain).await;
+        fake.height.store(chain.head(), Ordering::Relaxed);
+        fakes.push(fake);
+        entries.push(config::Provider {
+            id: format!("p{i}"),
+            url: format!("http://{addr}"),
+        });
+    }
+    let pool = Arc::new(Pool::new(&entries).expect("the urls parse"));
+    for provider in pool.snapshot().iter() {
+        provider.set_health(true);
+    }
+    let keys = Arc::new(SampleKeys::default());
+    let checker = Arc::new(RelayChecker::new(
+        pool.clone(),
+        reqwest::Client::new(),
+        keys.clone(),
+        config::RelayCheck {
+            interval: INTERVAL,
+            window: WINDOW,
+            ..config::RelayCheck::default()
+        },
+    ));
+    let (stop, shutdown) = watch::channel(false);
+    let task = tokio::spawn(checker.run(shutdown));
+    Fleet {
+        chain,
+        fakes,
+        pool,
+        keys,
+        stop,
+        task,
+    }
+}
+
+impl Fleet {
+    /// Reads the page, as the integrity check's first round does.
+    async fn read_page(&self) {
+        let head = self.chain.head();
+        self.keys.load_if_due(&self.chain, head, head).await;
+    }
+
+    fn reads(&self, provider: usize) -> usize {
+        self.fakes[provider]
+            .asked_keys
+            .lock()
+            .expect("asked keys")
+            .len()
+    }
+
+    async fn shutdown(self) {
+        self.stop.send(true).expect("the task listens");
+        tokio::time::timeout(Duration::from_secs(2), self.task)
+            .await
+            .expect("the task returns at shutdown")
+            .expect("no panic");
+    }
+}
+
+#[tokio::test]
+async fn no_timed_read_goes_out_before_the_page_is_read() {
+    let fleet = fleet().await;
+    tokio::time::sleep(INTERVAL * 5).await;
+    assert_eq!(fleet.reads(0) + fleet.reads(1), 0, "no key to ask for");
+    fleet.read_page().await;
+    tokio::time::sleep(INTERVAL * 5).await;
+    assert!(fleet.reads(0) > 0 && fleet.reads(1) > 0);
+    fleet.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_healthy_provider_is_read_about_once_an_interval() {
+    let fleet = fleet().await;
+    fleet.pool.snapshot()[1].set_health(false);
+    fleet.read_page().await;
+    let watched = INTERVAL * 15;
+    tokio::time::sleep(watched).await;
+    // Bounds from the interval, not a count: a wait is 0.5 to 1.5
+    // intervals, and the task notices a due read up to one tick late.
+    // One read of slack at each end, for the first wait and the last.
+    let shortest_wait = INTERVAL / 2;
+    let longest_wait = INTERVAL * 3 / 2 + TICK;
+    let fewest = (watched.as_millis() / longest_wait.as_millis()) as usize - 1;
+    let most = (watched.as_millis() / shortest_wait.as_millis()) as usize + 1;
+    let reads = fleet.reads(0);
+    assert!(
+        (fewest..=most).contains(&reads),
+        "{reads} reads, expected {fewest} to {most}"
+    );
+    assert_eq!(fleet.reads(1), 0, "an unhealthy provider is not read");
+    let snapshot = fleet.pool.snapshot();
+    assert!(
+        snapshot[0].timed_read_floor_ms().is_some(),
+        "a whole window"
+    );
+    assert_eq!(snapshot[1].last_timed_read(), None);
+    fleet.shutdown().await;
 }

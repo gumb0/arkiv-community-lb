@@ -64,6 +64,11 @@ impl SampleKeys {
         self.page.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Whether a page has been read yet.
+    pub fn loaded(&self) -> bool {
+        self.page().read_at.is_some()
+    }
+
     /// Reads one page of entities alive past `height` and keeps their
     /// keys with their creation, last-write and expiry heights, at the
     /// first call, once the page is `interval` old, and once no key on

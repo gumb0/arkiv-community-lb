@@ -21,6 +21,7 @@ use crate::{
         agent::{self, Agent},
     },
     monitor, pool, proxy,
+    relay_check::RelayChecker,
     sample_keys::SampleKeys,
     stats,
 };
@@ -137,6 +138,9 @@ pub async fn start_with<R: ChainReader + 'static, W: ChainWriter + 'static>(
         .build()
         .expect("the client builds");
     let ready = Arc::new(AtomicBool::new(false));
+    // One page for both checks: the integrity check reads it, and the
+    // relay check takes its keys from it.
+    let sample_keys = Arc::new(SampleKeys::default());
     let checker = match (&config.integrity, &config.reference) {
         (Some(integrity), Some(url)) => {
             // Its own reader on the reference: a block read is heavier
@@ -155,7 +159,7 @@ pub async fn start_with<R: ChainReader + 'static, W: ChainWriter + 'static>(
                 integrity.clone(),
                 config.proxy.attempt_timeout,
                 ready.clone(),
-                Arc::new(SampleKeys::default()),
+                sample_keys.clone(),
             )))
         }
         _ => {
@@ -243,6 +247,17 @@ pub async fn start_with<R: ChainReader + 'static, W: ChainWriter + 'static>(
     }
     if let Some(checker) = checker {
         tasks.push(tokio::spawn(checker.run(shutdown.subscribe())));
+    }
+    if let Some(relay_check) = &config.relay_check {
+        let relay_checker = Arc::new(RelayChecker::new(
+            pool.clone(),
+            client.clone(),
+            sample_keys,
+            relay_check.clone(),
+        ));
+        tasks.push(tokio::spawn(relay_checker.run(shutdown.subscribe())));
+    } else {
+        tracing::info!("no [relay_check] section: no timed reads");
     }
     tasks.push(tokio::spawn(stats::run(
         stats.clone(),

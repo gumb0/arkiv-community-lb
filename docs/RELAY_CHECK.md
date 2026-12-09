@@ -56,7 +56,9 @@ provider's health.
 Every healthy provider gets timed reads, each on a schedule of its own:
 the wait before the next one is `interval` times a random factor
 between 0.5 and 1.5, so with the default of 10 minutes it is 5 to 15
-minutes. A provider cannot tell when its next timed read comes.
+minutes. A provider cannot tell when its next timed read comes. One
+that is unhealthy when its timed read is due gets it as soon as it is
+healthy again, so failing the probes now and then avoids no timed read.
 
 The first timed read waits for the page of entities, which the integrity
 check reads in its first round after a start.

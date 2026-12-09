@@ -330,6 +330,28 @@ async fn a_healthy_provider_is_read_about_once_an_interval() {
 }
 
 #[tokio::test]
+async fn a_provider_unhealthy_when_due_is_read_once_it_is_healthy_again() {
+    let interval = Duration::from_secs(2);
+    let fleet = fleet(interval, ADMISSION_INTERVAL).await;
+    fleet.pool.snapshot()[1].set_health(false);
+    fleet.read_page().await;
+    // Past the longest wait, so its read is due.
+    tokio::time::sleep(interval * 3 / 2 + TICK * 2).await;
+    assert_eq!(fleet.reads(1), 0, "an unhealthy provider is not read");
+    fleet.pool.snapshot()[1].set_health(true);
+    // Well within the shortest wait: it kept its place in the schedule
+    // and did not start a new wait.
+    tokio::time::timeout(interval / 2 - TICK, async {
+        while fleet.reads(1) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the read that was due goes out");
+    fleet.shutdown().await;
+}
+
+#[tokio::test]
 async fn every_healthy_provider_gets_a_burst_once_the_page_is_read() {
     // An interval no schedule read fits into, so every read counted
     // here is the burst's.

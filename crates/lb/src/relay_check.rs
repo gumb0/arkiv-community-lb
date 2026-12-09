@@ -205,7 +205,7 @@ impl RelayChecker {
 
     /// Sends a timed read to every provider that is due one.
     fn send_due(&self, schedule: &mut Schedule) {
-        let providers = self.healthy();
+        let providers = self.pool.snapshot();
         let ids: Vec<&str> = providers
             .iter()
             .map(|provider| provider.id.as_str())
@@ -216,6 +216,12 @@ impl RelayChecker {
             let Some(provider) = providers.iter().find(|provider| provider.id == id) else {
                 continue;
             };
+            // An unhealthy provider keeps its place and stays due. If
+            // it lost its place, a provider could avoid every timed
+            // read by failing its probes now and then.
+            if !provider.healthy() {
+                continue;
+            }
             // With no key free the provider stays due, and the next
             // tick tries again.
             let Some(claim) = self.in_flight.claim(&self.keys, provider.clone()) else {
@@ -251,8 +257,8 @@ impl Schedule {
         }
     }
 
-    /// Makes the schedule match `ids`, the healthy providers: one no
-    /// longer among them is forgotten, and a new one gets its first
+    /// Makes the schedule match the pool, whose members are `ids`: a
+    /// provider gone from it is forgotten, and a new one gets its first
     /// time.
     fn set_providers(&mut self, now: Instant, ids: &[&str]) {
         self.next_read.retain(|id, _| ids.contains(&id.as_str()));
@@ -330,14 +336,14 @@ mod tests {
     }
 
     #[test]
-    fn a_provider_no_longer_healthy_leaves_the_schedule() {
+    fn a_provider_gone_from_the_pool_leaves_the_schedule() {
         let mut schedule = Schedule::new(INTERVAL);
         let start = Instant::now();
         schedule.set_providers(start, &["a", "b"]);
         let late = start + INTERVAL * 3 / 2;
         schedule.set_providers(late, &["b"]);
         assert_eq!(schedule.due(late), ["b"]);
-        // Healthy again, "a" is new and waits.
+        // Back in the pool, "a" is new again and waits.
         schedule.set_providers(late, &["a", "b"]);
         assert_eq!(schedule.due(late), ["b"]);
     }

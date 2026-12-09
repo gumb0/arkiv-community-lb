@@ -9,6 +9,7 @@
 //! but never bring one in.
 
 use std::{
+    collections::VecDeque,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicI64, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering},
@@ -102,6 +103,19 @@ pub struct Provider {
     /// Milliseconds after `created` of the last answer, to a client
     /// request or to a probe. `u64::MAX` means none yet.
     last_answer_ms: AtomicU64,
+    /// The relay check's timed reads. A `Mutex`: written once per timed
+    /// read, never on the hot path.
+    timed_reads: Mutex<TimedReads>,
+}
+
+/// The answer times of a provider's last timed reads, in ms, oldest
+/// first, and when the last one came.
+#[derive(Debug, Default)]
+struct TimedReads {
+    times: VecDeque<u32>,
+    /// Whether `times` holds a whole window, as of the last record.
+    full: bool,
+    last: Option<Instant>,
 }
 
 /// A marketplace provider's id in the pool: its address, lowercase.
@@ -164,6 +178,7 @@ impl Provider {
             last_probe_ms: AtomicU64::new(u64::MAX),
             created: Instant::now(),
             last_answer_ms: AtomicU64::new(u64::MAX),
+            timed_reads: Mutex::default(),
         }
     }
 
@@ -272,6 +287,41 @@ impl Provider {
             u64::MAX => None,
             millis => Some(millis),
         }
+    }
+
+    /// The timed reads, locked. Poisoning is ignored.
+    fn timed_reads(&self) -> std::sync::MutexGuard<'_, TimedReads> {
+        self.timed_reads
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Records one timed read's answer time, keeping the last `window`
+    /// of them.
+    pub fn record_timed_read(&self, time: Duration, window: usize) {
+        let millis = u32::try_from(time.as_millis()).unwrap_or(u32::MAX);
+        let mut reads = self.timed_reads();
+        reads.times.push_back(millis);
+        while reads.times.len() > window {
+            reads.times.pop_front();
+        }
+        reads.full = reads.times.len() == window;
+        reads.last = Some(Instant::now());
+    }
+
+    /// The fastest answer in the window, in ms; `None` until the window
+    /// is full, since a verdict needs a whole one.
+    pub fn timed_read_floor_ms(&self) -> Option<u32> {
+        let reads = self.timed_reads();
+        if !reads.full {
+            return None;
+        }
+        reads.times.iter().copied().min()
+    }
+
+    /// How long ago the last timed read was answered.
+    pub fn last_timed_read(&self) -> Option<Duration> {
+        self.timed_reads().last.map(|last| last.elapsed())
     }
 
     /// Records a successfully decoded head height.
@@ -655,6 +705,31 @@ mod tests {
             })
             .collect();
         Pool::new(&providers).expect("urls parse")
+    }
+
+    #[test]
+    fn the_window_keeps_the_last_timed_reads() {
+        let pool = pool(&["a"]);
+        let provider = &pool.snapshot()[0];
+        assert_eq!(provider.last_timed_read(), None);
+        // 20 ms is the fastest, and the first to leave the window.
+        for millis in [20, 300, 40, 500] {
+            provider.record_timed_read(Duration::from_millis(millis), 3);
+        }
+        assert_eq!(provider.timed_read_floor_ms(), Some(40));
+        assert!(provider.last_timed_read().is_some());
+    }
+
+    #[test]
+    fn a_window_not_yet_full_has_no_floor() {
+        let pool = pool(&["a"]);
+        let provider = &pool.snapshot()[0];
+        assert_eq!(provider.timed_read_floor_ms(), None);
+        provider.record_timed_read(Duration::from_millis(20), 3);
+        provider.record_timed_read(Duration::from_millis(30), 3);
+        assert_eq!(provider.timed_read_floor_ms(), None);
+        provider.record_timed_read(Duration::from_millis(40), 3);
+        assert_eq!(provider.timed_read_floor_ms(), Some(20));
     }
 
     #[test]

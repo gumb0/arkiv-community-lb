@@ -22,9 +22,10 @@ adds nothing to the network: the endpoint it leans on is the one the
 community endpoint is meant to stand beside.
 
 What gives a relay away is time. A node answers from its own state. A
-relay's answer waits on the endpoint it forwards to, and the official
-endpoint holds every anonymous read for a fixed delay, so a relay's
-answers are never faster than that delay.
+relay's answer waits on the endpoint it forwards to. Once the official
+endpoint holds every anonymous read for a fixed delay, a relay's
+answers are never faster than that delay. Until it does, the check
+measures and cannot tell such a relay from a node.
 
 ## What is measured
 

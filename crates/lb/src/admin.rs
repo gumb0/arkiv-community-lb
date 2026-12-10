@@ -309,7 +309,7 @@ impl From<&Provider> for NodeView {
             source,
             url: provider.url.to_string(),
             agreement_id,
-            eligible: provider.eligible(),
+            eligible: provider.is_eligible(),
             ineligibility_reason: provider.ineligibility_reason(),
             chain_verified: provider.chain_verified.load(Ordering::Relaxed),
             health_streak: provider.health_streak.load(Ordering::Relaxed),

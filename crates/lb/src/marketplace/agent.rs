@@ -395,7 +395,7 @@ impl<R: ChainReader, W: ChainWriter> Agent<R, W> {
         // at most as long as a newly accepted record lives: a node that
         // never answers is left to expire with its record.
         let deadline = std::time::Instant::now() + self.config.offer_max_lifetime;
-        while !provider.healthy() {
+        while !provider.is_healthy() {
             if std::time::Instant::now() >= deadline {
                 tracing::info!(
                     provider = %provider.id,
@@ -1170,7 +1170,7 @@ impl<R: ChainReader, W: ChainWriter> Agent<R, W> {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for (key, live) in known.iter() {
             let agreement = &live.agreement;
-            if !live.provider.eligible() {
+            if !live.provider.is_eligible() {
                 ineligible += 1;
                 continue;
             }

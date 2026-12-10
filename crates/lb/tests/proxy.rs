@@ -552,7 +552,7 @@ async fn a_slow_provider_that_still_answers_keeps_its_health() {
         assert_eq!(heavy_body["error"]["code"], NO_HEALTHY_PROVIDER);
     }
 
-    assert!(provider.eligible(), "slow is not down");
+    assert!(provider.is_eligible(), "slow is not down");
     assert_eq!(provider.health_streak.load(Ordering::Relaxed), 0);
     assert_eq!(
         provider.transport_failures.load(Ordering::Relaxed),
@@ -576,7 +576,7 @@ async fn a_provider_that_times_out_without_answering_anything_is_quarantined() {
         let (status, _) = post(&public, request(1)).await;
         assert_eq!(status, 503);
     }
-    assert!(!provider.eligible(), "silent for three attempts: out");
+    assert!(!provider.is_eligible(), "silent for three attempts: out");
 }
 
 #[tokio::test]
@@ -881,7 +881,7 @@ async fn a_body_that_is_not_json_rpc_is_refused_without_spending_the_budget() {
     assert_eq!(fake.requests(), 0, "no node saw them");
     let entry = &service.pool.snapshot()[0];
     assert_eq!(entry.health_streak.load(Ordering::Relaxed), 0);
-    assert!(entry.eligible());
+    assert!(entry.is_eligible());
 
     let (status, _) = post(&public, request(1)).await;
     assert_eq!(status, 200, "a request that starts right is forwarded");
@@ -950,21 +950,27 @@ async fn traffic_failures_alone_quarantine_a_provider() {
     let providers = service.pool.snapshot();
     let (status, _body) = post(&public, request(31)).await;
     assert_eq!(status, 200, "the live provider carries the request");
-    assert!(providers[0].eligible(), "one failure is not yet a verdict");
+    assert!(
+        providers[0].is_eligible(),
+        "one failure is not yet a verdict"
+    );
 
     let (status, _body) = post(&public, request(31)).await;
     assert_eq!(status, 200);
     assert!(
-        !providers[0].eligible(),
+        !providers[0].is_eligible(),
         "two failures in a row take the dead provider out of rotation"
     );
 
     for _ in 0..2 {
         let (status, _body) = post(&public, request(31)).await;
         assert_eq!(status, 200);
-        assert!(!providers[0].eligible(), "and it stays out");
+        assert!(!providers[0].is_eligible(), "and it stays out");
     }
-    assert!(providers[1].eligible(), "the answering provider stays in");
+    assert!(
+        providers[1].is_eligible(),
+        "the answering provider stays in"
+    );
 }
 
 #[tokio::test]
@@ -1109,7 +1115,10 @@ async fn pinned_forward_reaches_an_ineligible_provider_and_changes_nothing() {
         headers.get("authorization").is_none(),
         "client credentials must not cross here either"
     );
-    assert!(!provider.eligible(), "a diagnostic answer readmits nobody");
+    assert!(
+        !provider.is_eligible(),
+        "a diagnostic answer readmits nobody"
+    );
     assert_eq!(
         provider.served.load(Ordering::Relaxed),
         0,
@@ -1164,7 +1173,7 @@ async fn pinned_forward_to_a_dead_provider_answers_502_without_failover() {
     );
     let provider = service.pool.snapshot()[0].clone();
     assert!(
-        provider.eligible(),
+        provider.is_eligible(),
         "a failed diagnostic quarantines nobody"
     );
     assert_eq!(provider.transport_failures.load(Ordering::Relaxed), 0);

@@ -131,7 +131,7 @@ async fn an_honest_fleet_matches_and_stays_in_rotation() {
     let finalized = fleet.chain.head() - FINALITY_LAG;
     for i in 0..2 {
         let provider = entry(&fleet.pool, i);
-        assert!(provider.eligible());
+        assert!(provider.is_eligible());
         assert_eq!(provider.last_verdict(), Some((Verdict::Match, finalized)));
     }
 }
@@ -143,8 +143,8 @@ async fn a_wrong_block_is_a_divergence_after_a_second_look() {
     fleet.checker.round().await;
     let honest = entry(&fleet.pool, 0);
     let liar = entry(&fleet.pool, 1);
-    assert!(honest.eligible());
-    assert!(!liar.eligible());
+    assert!(honest.is_eligible());
+    assert!(!liar.is_eligible());
     assert_eq!(liar.ineligibility_reason(), Some("integrity"));
     assert_eq!(
         liar.last_verdict().map(|(v, _)| v),
@@ -163,7 +163,7 @@ async fn a_wrong_entity_is_a_divergence_after_a_second_look() {
     fleet.providers[0].lie_entity.store(true, Ordering::Relaxed);
     fleet.checker.round().await;
     let liar = entry(&fleet.pool, 0);
-    assert!(!liar.eligible());
+    assert!(!liar.is_eligible());
     assert_eq!(
         liar.last_verdict().map(|(v, _)| v),
         Some(Verdict::Divergence)
@@ -187,7 +187,7 @@ async fn no_such_entity_for_a_settled_key_is_a_divergence() {
         .store(true, Ordering::Relaxed);
     fleet.checker.round().await;
     let liar = entry(&fleet.pool, 0);
-    assert!(!liar.eligible());
+    assert!(!liar.is_eligible());
     assert_eq!(
         liar.last_verdict().map(|(v, _)| v),
         Some(Verdict::Divergence)
@@ -211,7 +211,7 @@ async fn a_mismatch_that_clears_on_the_second_look_is_a_match() {
     liar.lie_block.store(false, Ordering::Relaxed);
     round.await.expect("round");
     let provider = entry(&fleet.pool, 0);
-    assert!(provider.eligible());
+    assert!(provider.is_eligible());
     assert_eq!(
         provider.last_verdict().map(|(v, _)| v),
         Some(Verdict::Match)
@@ -236,7 +236,7 @@ async fn a_provider_behind_the_chain_is_stale_and_left_to_the_probes() {
     provider.record_height(finalized - 10);
     let streak = provider.health_streak.load(Ordering::Relaxed);
     fleet.checker.round().await;
-    assert!(provider.eligible(), "stale is not lying");
+    assert!(provider.is_eligible(), "stale is not lying");
     assert_eq!(
         provider.last_verdict().map(|(v, _)| v),
         Some(Verdict::Stale)
@@ -259,7 +259,7 @@ async fn a_provider_hiding_the_block_its_head_is_past_is_a_divergence() {
         .hide_blocks
         .store(true, Ordering::Relaxed);
     fleet.checker.round().await;
-    assert!(!provider.eligible());
+    assert!(!provider.is_eligible());
     assert_eq!(
         provider.last_verdict().map(|(v, _)| v),
         Some(Verdict::Divergence)
@@ -278,7 +278,7 @@ async fn an_answer_over_the_size_cap_is_a_divergence() {
     let provider = entry(&fleet.pool, 0);
     let streak = provider.health_streak.load(Ordering::Relaxed);
     fleet.checker.round().await;
-    assert!(!provider.eligible());
+    assert!(!provider.is_eligible());
     assert_eq!(
         provider.last_verdict().map(|(v, _)| v),
         Some(Verdict::Divergence)
@@ -298,7 +298,7 @@ async fn a_dead_reference_judges_nobody() {
     fleet.checker.round().await;
     for i in 0..2 {
         let provider = entry(&fleet.pool, i);
-        assert!(provider.eligible());
+        assert!(provider.is_eligible());
         assert_eq!(provider.last_verdict(), None, "not even the liar");
     }
 }
@@ -378,9 +378,9 @@ async fn a_provider_ahead_of_the_reference_is_judged_like_any_other() {
     fleet.checker.round().await;
     let honest = entry(&fleet.pool, 0);
     let liar = entry(&fleet.pool, 1);
-    assert!(honest.eligible());
+    assert!(honest.is_eligible());
     assert_eq!(honest.last_verdict().map(|(v, _)| v), Some(Verdict::Match));
-    assert!(!liar.eligible());
+    assert!(!liar.is_eligible());
     assert_eq!(
         liar.last_verdict().map(|(v, _)| v),
         Some(Verdict::Divergence)
@@ -396,7 +396,7 @@ async fn a_read_that_times_out_is_unknown_and_no_health_tick() {
     let provider = entry(&fleet.pool, 0);
     let streak = provider.health_streak.load(Ordering::Relaxed);
     fleet.checker.round().await;
-    assert!(provider.eligible());
+    assert!(provider.is_eligible());
     assert_eq!(
         provider.last_verdict().map(|(v, _)| v),
         Some(Verdict::Unknown)
@@ -410,7 +410,7 @@ async fn a_block_that_matches_while_the_sample_is_unknown_is_not_a_pass() {
     fleet.providers[0].lie_entity.store(true, Ordering::Relaxed);
     fleet.checker.round().await;
     let provider = entry(&fleet.pool, 0);
-    assert!(!provider.eligible());
+    assert!(!provider.is_eligible());
     // Honest again, but the reference cannot answer the entity read:
     // the block read matches, the sample cannot be judged.
     fleet.providers[0]
@@ -418,7 +418,7 @@ async fn a_block_that_matches_while_the_sample_is_unknown_is_not_a_pass() {
         .store(false, Ordering::Relaxed);
     fleet.chain.fail_queries("queries down");
     fleet.checker.round().await;
-    assert!(!provider.eligible(), "a pass needs both reads");
+    assert!(!provider.is_eligible(), "a pass needs both reads");
     assert_eq!(
         provider.last_verdict().map(|(v, _)| v),
         Some(Verdict::Unknown)
@@ -448,14 +448,14 @@ async fn a_diverged_provider_stays_out_through_probes_and_returns_on_a_match() {
     fleet.providers[0].lie_block.store(true, Ordering::Relaxed);
     fleet.checker.round().await;
     let provider = entry(&fleet.pool, 0);
-    assert!(!provider.eligible());
+    assert!(!provider.is_eligible());
     for _ in 0..3 {
         provider.record_health(true, 3, HealthSignal::Probe);
     }
-    assert!(!provider.eligible(), "probes cannot lift it");
+    assert!(!provider.is_eligible(), "probes cannot lift it");
     fleet.providers[0].lie_block.store(false, Ordering::Relaxed);
     fleet.checker.round().await;
-    assert!(provider.eligible(), "a passing round does");
+    assert!(provider.is_eligible(), "a passing round does");
 }
 
 #[tokio::test]
@@ -520,7 +520,7 @@ async fn an_entity_changed_since_the_finalized_height_judges_nobody() {
     patch_payload(&fleet.chain, fleet.chain.entities()[0].key).await;
     let provider = entry(&fleet.pool, 0);
     fleet.checker.round().await;
-    assert!(provider.eligible());
+    assert!(provider.is_eligible());
     assert_eq!(
         provider.last_verdict().map(|(v, _)| v),
         Some(Verdict::Unknown),
@@ -558,7 +558,7 @@ async fn an_entity_deleted_since_the_page_was_read_judges_nobody() {
         .expect("the delete lands");
     let provider = entry(&fleet.pool, 0);
     fleet.checker.round().await;
-    assert!(provider.eligible());
+    assert!(provider.is_eligible());
     assert_eq!(
         provider.last_verdict().map(|(v, _)| v),
         Some(Verdict::Unknown),
@@ -589,7 +589,7 @@ async fn an_entity_that_changes_between_the_two_reads_is_not_a_divergence() {
     });
     let provider = entry(&fleet.pool, 0);
     fleet.checker.round().await;
-    assert!(provider.eligible());
+    assert!(provider.is_eligible());
     assert_eq!(
         provider.last_verdict().map(|(v, _)| v),
         Some(Verdict::Unknown)
@@ -646,7 +646,7 @@ async fn an_entity_expiring_within_the_margin_past_the_references_head_judges_no
         *fleet.providers[0].asked_keys.lock().expect("asked"),
         vec![soon]
     );
-    assert!(provider.eligible());
+    assert!(provider.is_eligible());
     assert_eq!(
         provider.last_verdict().map(|(v, _)| v),
         Some(Verdict::Unknown)
@@ -666,7 +666,7 @@ async fn a_provider_far_behind_the_head_but_past_the_finalized_height_matches() 
     let provider = entry(&fleet.pool, 0);
     provider.record_height(fleet.chain.head() - behind);
     fleet.checker.round().await;
-    assert!(provider.eligible());
+    assert!(provider.is_eligible());
     assert_eq!(
         provider.last_verdict().map(|(v, _)| v),
         Some(Verdict::Match)
@@ -687,7 +687,7 @@ async fn the_reference_is_read_once_a_round_whatever_the_fleet_is_at() {
         "once a round, not per provider"
     );
     for i in 0..3 {
-        assert!(entry(&fleet.pool, i).eligible());
+        assert!(entry(&fleet.pool, i).is_eligible());
     }
 }
 

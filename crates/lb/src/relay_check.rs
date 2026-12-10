@@ -176,7 +176,7 @@ impl RelayChecker {
         self.pool
             .snapshot()
             .iter()
-            .filter(|provider| provider.healthy())
+            .filter(|provider| provider.is_healthy())
             .cloned()
             .collect()
     }
@@ -219,7 +219,7 @@ impl RelayChecker {
             // An unhealthy provider keeps its place and stays due. If
             // it lost its place, a provider could avoid every timed
             // read by failing its probes now and then.
-            if !provider.healthy() {
+            if !provider.is_healthy() {
                 continue;
             }
             // With no key free the provider stays due, and the next

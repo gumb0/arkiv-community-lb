@@ -471,7 +471,7 @@ async fn a_newcomer_serving_wrong_data_is_out_and_kept_on_its_window() {
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
-    assert!(!entry.eligible(), "out of rotation");
+    assert!(!entry.is_eligible(), "out of rotation");
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(
         chain.entity(key).expect("stored").expires_at,

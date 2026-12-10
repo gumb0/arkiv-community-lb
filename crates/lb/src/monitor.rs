@@ -99,7 +99,7 @@ impl Monitor {
                     let providers = self.pool.snapshot();
                     tracing::debug!(
                         providers = providers.len(),
-                        eligible = providers.iter().filter(|provider| provider.eligible()).count(),
+                        eligible = providers.iter().filter(|provider| provider.is_eligible()).count(),
                         reference = reference_height.height,
                         "health round"
                     );
@@ -108,7 +108,7 @@ impl Monitor {
                     // is closed.
                     rounds = rounds.saturating_add(1);
                     if rounds == self.config.flip_after {
-                        if !self.pool.snapshot().iter().any(|provider| provider.eligible()) {
+                        if !self.pool.snapshot().iter().any(|provider| provider.is_eligible()) {
                             tracing::warn!("boot window closed with no provider admitted");
                         }
                         self.ready.store(true, Ordering::Relaxed);

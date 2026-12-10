@@ -50,9 +50,9 @@ pub struct Provider {
     /// integrity, by the absence of a confirmed divergence, and relay,
     /// by the absence of a relay verdict. Eligible is all bits set. One
     /// word, so a change to one gate sees the others exactly, and a
-    /// flip of what `eligible()` answers is logged once. Read through
-    /// `eligible`, `healthy`, `serving_wrong_data` and
-    /// `judged_a_relay`, written through `set_eligibility`; nothing
+    /// flip of what `is_eligible()` answers is logged once. Read through
+    /// `is_eligible`, `is_healthy`, `serving_wrong_data` and
+    /// `has_relay_verdict`, written through `set_eligibility`; nothing
     /// else touches the bits. Providers are born with the health bit
     /// clear: nothing is served until the first probes pass.
     eligibility: AtomicU8,
@@ -347,10 +347,10 @@ impl Provider {
     /// beside it says when; while only the relay gate is closed,
     /// `relay`. `None` while eligible.
     pub fn ineligibility_reason(&self) -> Option<&'static str> {
-        if self.eligible() {
+        if self.is_eligible() {
             return None;
         }
-        if !self.healthy() {
+        if !self.is_healthy() {
             return HealthSignal::from_code(self.last_health_source.load(Ordering::Relaxed))
                 .map(HealthSignal::as_str);
         }
@@ -375,12 +375,12 @@ impl Provider {
     }
 
     /// In rotation: every gate lets it through.
-    pub fn eligible(&self) -> bool {
+    pub fn is_eligible(&self) -> bool {
         self.eligibility.load(Ordering::Relaxed) == ALL_GATES
     }
 
     /// The probes pass.
-    pub fn healthy(&self) -> bool {
+    pub fn is_healthy(&self) -> bool {
         self.eligibility.load(Ordering::Relaxed) & Gate::Health.bit() != 0
     }
 
@@ -391,7 +391,7 @@ impl Provider {
     }
 
     /// Judged a relay, and no fast answer to a timed read since.
-    pub fn judged_a_relay(&self) -> bool {
+    pub fn has_relay_verdict(&self) -> bool {
         self.eligibility.load(Ordering::Relaxed) & Gate::Relay.bit() == 0
     }
 
@@ -477,7 +477,7 @@ impl Provider {
         self.set_eligibility_and_log(Gate::Health, false, source);
     }
 
-    /// Sets one gate's bit to `value` and answers what `eligible()` said
+    /// Sets one gate's bit to `value` and answers what `is_eligible()` said
     /// before and after, from the one atomic update, so two racing
     /// callers cannot both see the same flip.
     fn set_eligibility(&self, gate: Gate, value: bool) -> (bool, bool) {
@@ -492,7 +492,7 @@ impl Provider {
         (before == ALL_GATES, after == ALL_GATES)
     }
 
-    /// Sets a gate and logs the flip when what `eligible()` answers
+    /// Sets a gate and logs the flip when what `is_eligible()` answers
     /// actually changed. A health readmission of a provider found
     /// serving wrong data changes nothing visible and logs nothing; the
     /// match that clears that afterwards is the flip.
@@ -704,14 +704,17 @@ impl Pool {
         for _ in 0..len {
             let index = self.cursor.fetch_add(1, Ordering::Relaxed) % len;
             let provider = &members[index];
-            if provider.eligible() {
+            if provider.is_eligible() {
                 return Some(provider.clone());
             }
         }
         // Concurrent selections advance the cursor too, so the lap
         // above may have sampled the same index twice and missed an
         // eligible provider.
-        members.iter().find(|provider| provider.eligible()).cloned()
+        members
+            .iter()
+            .find(|provider| provider.is_eligible())
+            .cloned()
     }
 }
 
@@ -791,7 +794,7 @@ mod tests {
         let provider = &pool.snapshot()[0];
         provider.set_health(true);
         provider.record_integrity(Verdict::Divergence, 1_204_000);
-        assert!(!provider.eligible());
+        assert!(!provider.is_eligible());
         assert_eq!(provider.ineligibility_reason(), Some("integrity"));
     }
 
@@ -806,9 +809,9 @@ mod tests {
         for _ in 0..3 {
             provider.record_health(true, 3, HealthSignal::Probe);
         }
-        assert!(!provider.eligible());
+        assert!(!provider.is_eligible());
         provider.record_integrity(Verdict::Match, 11);
-        assert!(provider.eligible());
+        assert!(provider.is_eligible());
     }
 
     #[test]
@@ -817,11 +820,11 @@ mod tests {
         let provider = &pool.snapshot()[0];
         provider.set_health(true);
         provider.record_integrity(Verdict::Unknown, 10);
-        assert!(provider.eligible(), "nothing judged, nothing changed");
+        assert!(provider.is_eligible(), "nothing judged, nothing changed");
         provider.record_integrity(Verdict::Divergence, 11);
         provider.record_integrity(Verdict::Stale, 12);
         provider.record_integrity(Verdict::Unknown, 13);
-        assert!(!provider.eligible(), "only a match lifts it");
+        assert!(!provider.is_eligible(), "only a match lifts it");
         assert_eq!(provider.last_verdict(), Some((Verdict::Unknown, 13)));
     }
 
@@ -845,13 +848,13 @@ mod tests {
         let pool = pool(&["a"]);
         let provider = &pool.snapshot()[0];
         provider.set_health(true);
-        assert!(provider.eligible(), "the relay gate is open at first");
+        assert!(provider.is_eligible(), "the relay gate is open at first");
         provider.set_relay(false);
-        assert!(!provider.eligible());
-        assert!(provider.judged_a_relay());
+        assert!(!provider.is_eligible());
+        assert!(provider.has_relay_verdict());
         assert_eq!(provider.ineligibility_reason(), Some("relay"));
         provider.set_relay(true);
-        assert!(provider.eligible());
+        assert!(provider.is_eligible());
         assert_eq!(provider.ineligibility_reason(), None);
     }
 
@@ -870,7 +873,7 @@ mod tests {
         assert_eq!(provider.ineligibility_reason(), Some("integrity"));
         // A match lifts the integrity gate and leaves the relay gate.
         provider.record_integrity(Verdict::Match, 11);
-        assert!(!provider.eligible());
+        assert!(!provider.is_eligible());
         assert_eq!(provider.ineligibility_reason(), Some("relay"));
     }
 
@@ -907,15 +910,15 @@ mod tests {
     fn the_two_gates_are_read_apart() {
         let pool = pool(&["a"]);
         let provider = &pool.snapshot()[0];
-        assert!(!provider.healthy(), "born unprobed");
+        assert!(!provider.is_healthy(), "born unprobed");
         assert!(!provider.serving_wrong_data(), "born unjudged");
         provider.set_health(true);
         provider.record_integrity(Verdict::Divergence, 10);
-        assert!(provider.healthy());
+        assert!(provider.is_healthy());
         assert!(provider.serving_wrong_data());
         provider.quarantine(HealthSignal::Probe);
         provider.record_integrity(Verdict::Match, 11);
-        assert!(!provider.healthy());
+        assert!(!provider.is_healthy());
         assert!(!provider.serving_wrong_data());
     }
 
@@ -943,7 +946,11 @@ mod tests {
     #[test]
     fn providers_are_born_ineligible() {
         let pool = pool(&["a", "b"]);
-        assert!(pool.snapshot().iter().all(|provider| !provider.eligible()));
+        assert!(
+            pool.snapshot()
+                .iter()
+                .all(|provider| !provider.is_eligible())
+        );
         assert!(pool.next_eligible().is_none());
     }
 
@@ -1035,7 +1042,7 @@ mod tests {
 
         let removed = pool.remove("b").expect("b was a member");
         assert_eq!(removed.id, "b");
-        assert!(removed.eligible(), "the entry itself is untouched");
+        assert!(removed.is_eligible(), "the entry itself is untouched");
         for _ in 0..1_000 {
             assert_eq!(pool.next_eligible().expect("a remains").id, "a");
         }
@@ -1072,15 +1079,15 @@ mod tests {
 
         provider.record_health(true, 3, HealthSignal::Probe);
         provider.record_health(true, 3, HealthSignal::Probe);
-        assert!(!provider.eligible(), "two of three is not admission");
+        assert!(!provider.is_eligible(), "two of three is not admission");
         provider.record_health(true, 3, HealthSignal::Probe);
-        assert!(provider.eligible());
+        assert!(provider.is_eligible());
 
         provider.record_health(false, 3, HealthSignal::Probe);
         provider.record_health(false, 3, HealthSignal::Probe);
-        assert!(provider.eligible(), "still in rotation until the third");
+        assert!(provider.is_eligible(), "still in rotation until the third");
         provider.record_health(false, 3, HealthSignal::Probe);
-        assert!(!provider.eligible());
+        assert!(!provider.is_eligible());
     }
 
     #[test]
@@ -1108,10 +1115,10 @@ mod tests {
         for _ in 0..5 {
             provider.record_health(true, 3, HealthSignal::Probe);
         }
-        assert!(provider.eligible());
+        assert!(provider.is_eligible());
 
         provider.quarantine(HealthSignal::Chain);
-        assert!(!provider.eligible(), "no failure streak needed");
+        assert!(!provider.is_eligible(), "no failure streak needed");
         assert_eq!(
             provider.health_streak.load(Ordering::Relaxed),
             0,
@@ -1121,9 +1128,9 @@ mod tests {
         // Which is what makes readmission take a full flip_after again.
         provider.record_health(true, 3, HealthSignal::Probe);
         provider.record_health(true, 3, HealthSignal::Probe);
-        assert!(!provider.eligible());
+        assert!(!provider.is_eligible());
         provider.record_health(true, 3, HealthSignal::Probe);
-        assert!(provider.eligible());
+        assert!(provider.is_eligible());
     }
 
     #[test]

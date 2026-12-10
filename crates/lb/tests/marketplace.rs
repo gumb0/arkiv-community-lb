@@ -208,7 +208,7 @@ async fn agreement_records_become_marketplace_providers() {
             port: 20000,
         }
     );
-    assert!(!one.eligible(), "born ineligible, like every provider");
+    assert!(!one.is_eligible(), "born ineligible, like every provider");
     assert_eq!(
         members[1].source,
         Source::Marketplace {
@@ -534,7 +534,7 @@ async fn an_offer_becomes_an_agreement_and_a_counter_record() {
     let members = pool.snapshot();
     assert_eq!(members.len(), 1);
     assert_eq!(members[0].id, format!("{:#x}", provider(1)));
-    assert!(!members[0].eligible(), "born ineligible");
+    assert!(!members[0].is_eligible(), "born ineligible");
 
     let counters = counter_records(&chain).await;
     assert_eq!(counters.len(), 1);
@@ -2906,7 +2906,7 @@ async fn a_newcomer_serving_wrong_data_is_out_and_not_extended() {
         entry.last_verdict().map(|(verdict, _)| verdict) == Some(Verdict::Divergence)
     })
     .await;
-    assert!(!entry.eligible(), "out of rotation");
+    assert!(!entry.is_eligible(), "out of rotation");
     // The record keeps its first life: no extend, so the liar's
     // slot frees when that ends.
     tokio::time::sleep(Duration::from_millis(300)).await;
@@ -2927,5 +2927,5 @@ async fn a_check_that_judges_nothing_does_not_cost_the_extend() {
     .await;
     let entry = fleet.pool.snapshot()[0].clone();
     assert_eq!(entry.last_verdict(), None, "not judged");
-    assert!(entry.eligible());
+    assert!(entry.is_eligible());
 }

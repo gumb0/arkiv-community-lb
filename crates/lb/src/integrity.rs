@@ -322,7 +322,7 @@ impl<R: ChainReader> IntegrityChecker<R> {
             .pool
             .snapshot()
             .iter()
-            .filter(|provider| provider.healthy())
+            .filter(|provider| provider.is_healthy())
             .cloned()
             .collect();
         self.round_over(providers).await;

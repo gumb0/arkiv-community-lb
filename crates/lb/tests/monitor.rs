@@ -72,7 +72,7 @@ async fn wait_for_all_admitted(service: &lb::service::Service) {
             .pool
             .snapshot()
             .iter()
-            .all(|provider| provider.eligible())
+            .all(|provider| provider.is_eligible())
     })
     .await;
 }
@@ -80,7 +80,7 @@ async fn wait_for_all_admitted(service: &lb::service::Service) {
 /// Polls until the provider leaves rotation.
 async fn wait_for_eviction(provider: &lb::pool::Provider) {
     wait_for(&format!("eviction of {}", provider.id), || {
-        !provider.eligible()
+        !provider.is_eligible()
     })
     .await;
 }
@@ -92,7 +92,7 @@ async fn probes_admit_a_healthy_provider() {
     let provider = service.pool.snapshot()[0].clone();
 
     assert!(
-        !provider.eligible(),
+        !provider.is_eligible(),
         "born ineligible: nothing is served before the first probes pass"
     );
     wait_for_all_admitted(&service).await;
@@ -121,7 +121,7 @@ async fn a_killed_provider_is_quarantined_and_readmitted_on_recovery() {
     );
 
     rpc.down.store(false, Ordering::Relaxed);
-    wait_for("readmission", || provider.eligible()).await;
+    wait_for("readmission", || provider.is_eligible()).await;
 }
 
 #[tokio::test]
@@ -171,7 +171,7 @@ async fn failover_keeps_serving_while_a_provider_dies() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     // 100ms of failing probes at a 20ms cadence: long since quarantined.
-    assert!(!service.pool.snapshot()[0].eligible());
+    assert!(!service.pool.snapshot()[0].is_eligible());
 }
 
 #[tokio::test]
@@ -185,7 +185,7 @@ async fn a_recovered_provider_returns_to_rotation() {
     rpc_a.down.store(true, Ordering::Relaxed);
     wait_for_eviction(&provider_a).await;
     rpc_a.down.store(false, Ordering::Relaxed);
-    wait_for("readmission", || provider_a.eligible()).await;
+    wait_for("readmission", || provider_a.is_eligible()).await;
 
     // Back in rotation for real: round robin over two eligible
     // providers must land some of these on the recovered one.
@@ -223,7 +223,7 @@ async fn lagging_behind_the_reference_quarantines_and_catchup_readmits() {
 
     // ...and exactly the allowed lag is healthy.
     rpc.height.store(97, Ordering::Relaxed);
-    wait_for("readmission at the tolerance", || provider.eligible()).await;
+    wait_for("readmission at the tolerance", || provider.is_eligible()).await;
 }
 
 #[tokio::test]
@@ -288,7 +288,10 @@ async fn a_dead_reference_faults_nobody() {
     let provider = service.pool.snapshot()[0].clone();
     wait_for_all_admitted(&service).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(provider.eligible(), "a reference outage must fault nobody");
+    assert!(
+        provider.is_eligible(),
+        "a reference outage must fault nobody"
+    );
 }
 
 #[tokio::test]
@@ -310,7 +313,7 @@ async fn a_lag_quarantined_provider_readmits_when_the_reference_dies() {
     // provider's passing probes readmit it. The accepted loss: without
     // a reference, a lagging provider cannot be told from a healthy one.
     reference.down.store(true, Ordering::Relaxed);
-    wait_for("readmission without a reference", || provider.eligible()).await;
+    wait_for("readmission without a reference", || provider.is_eligible()).await;
 }
 
 #[tokio::test]
@@ -451,7 +454,7 @@ async fn a_wrong_chain_provider_is_never_admitted() {
 
     // Ten-plus rounds of opportunity.
     tokio::time::sleep(Duration::from_millis(250)).await;
-    assert!(!provider.eligible(), "wrong chain never enters rotation");
+    assert!(!provider.is_eligible(), "wrong chain never enters rotation");
     assert_eq!(
         provider.last_height(),
         None,
@@ -486,7 +489,7 @@ async fn a_provider_padding_its_probe_answers_is_never_admitted() {
     // Ten-plus rounds of opportunity.
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert!(
-        !service.pool.snapshot()[0].eligible(),
+        !service.pool.snapshot()[0].is_eligible(),
         "an oversized probe answer must count as no answer"
     );
 }
@@ -538,14 +541,14 @@ async fn a_chain_id_change_after_admission_evicts_and_a_fix_readmits() {
     wait_for_eviction(&provider).await;
     tokio::time::sleep(Duration::from_millis(120)).await;
     assert!(
-        !provider.eligible(),
+        !provider.is_eligible(),
         "must stay out while on the wrong chain"
     );
 
     // Switched back: verified again on the next chain round, then
     // readmitted by ordinary probe successes.
     rpc.chain_id.store(CHAIN_ID, Ordering::Relaxed);
-    wait_for("readmission after the fix", || provider.eligible()).await;
+    wait_for("readmission after the fix", || provider.is_eligible()).await;
 }
 
 #[tokio::test]
@@ -566,7 +569,7 @@ async fn a_provider_that_joins_between_chain_rounds_is_checked_and_admitted_at_o
         joiner.port(),
     ));
     wait_for("the joiner admitted between chain rounds", || {
-        added.eligible()
+        added.is_eligible()
     })
     .await;
     assert!(added.chain_verified.load(Ordering::Relaxed));
@@ -592,7 +595,7 @@ async fn a_dead_provider_is_probed_ever_more_rarely() {
     let dead = rpc_a.requests.load(Ordering::Relaxed) - dead_before;
     let live = rpc_b.requests.load(Ordering::Relaxed) - live_before;
 
-    assert!(!service.pool.snapshot()[0].eligible());
+    assert!(!service.pool.snapshot()[0].is_eligible());
     assert!(
         dead >= 3,
         "backoff caps at max_probe_backoff, it never stops probing: {dead}"
@@ -706,7 +709,7 @@ async fn health_reports_ready_after_the_first_probe_round() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(
-        service.pool.snapshot()[0].eligible(),
+        service.pool.snapshot()[0].is_eligible(),
         "ready means the boot window closed: the healthy provider is already admitted"
     );
 }
@@ -760,7 +763,7 @@ async fn a_wrong_chain_provider_among_healthy_ones_changes_nothing_for_them() {
 
     let providers = service.pool.snapshot();
     wait_for("both healthy providers admitted", || {
-        providers[0].eligible() && providers[2].eligible()
+        providers[0].is_eligible() && providers[2].is_eligible()
     })
     .await;
 
@@ -770,7 +773,7 @@ async fn a_wrong_chain_provider_among_healthy_ones_changes_nothing_for_them() {
         let answer = block_number(&client, &public).await;
         assert_eq!(answer["result"], "0x1", "the impostor's neighbors serve");
     }
-    assert!(!providers[1].eligible(), "the impostor stays out");
+    assert!(!providers[1].is_eligible(), "the impostor stays out");
     assert_eq!(
         rpc_impostor.served.load(Ordering::Relaxed),
         0,
@@ -784,7 +787,7 @@ async fn nodes_reports_chain_verification_from_a_live_monitor() {
     let (impostor, _rpc_impostor) = rpc_provider(999).await;
     let service = start_monitored(&[good, impostor], |_| {}).await;
     wait_for("the good provider admitted", || {
-        service.pool.snapshot()[0].eligible()
+        service.pool.snapshot()[0].is_eligible()
     })
     .await;
 

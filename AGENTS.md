@@ -102,6 +102,10 @@ first-class concern, not an add-on.
   fails is unknown for that round, never a health tick, and never a pass.
   An answer over the checker's size cap is a divergence, not a failed
   read: the reference's answer to the same read fits with room to spare.
+  So is any other answer that is not the data, to a read the
+  reference answered: a JSON-RPC error, a bad status, a body that
+  does not decode. Only a timeout or a failed connection is a failed
+  read.
 - **The relay check is a third task beside the Monitor and the integrity
   checker** (`docs/RELAY_CHECK.md`). It sends each healthy provider
   timed reads on a schedule of its own and records their answer times

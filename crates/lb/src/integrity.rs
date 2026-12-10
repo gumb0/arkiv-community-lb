@@ -142,13 +142,22 @@ enum Evidence {
     /// The answer to this read was over the size cap, so there is no
     /// answer to show.
     TooLarge { read: &'static str },
+    /// The provider answered this read with something that is not the
+    /// block or the entity; `answer` says what.
+    Unusable { read: &'static str, answer: String },
 }
 
 /// Why a provider's read gave nothing to compare.
 enum ReadFailure {
-    /// A transport error, a timeout, a bad status, an error envelope:
-    /// unknown, since liveness is the health check's job.
+    /// A timeout or a failed connection: unknown, since liveness is
+    /// the health check's job.
     Error,
+    /// The provider answered, with a JSON-RPC error, a bad status, or
+    /// a body that does not decode. The reference answers the same
+    /// read, and a node that fails every request fails its probes
+    /// too. As unknown, such an answer to these reads alone would be a
+    /// way past every round.
+    Unusable(String),
     /// An answer over the size cap: the reference's answer to the same
     /// read fits with room to spare, so this is not the data, and as
     /// unknown it would let a provider pad its way past every round.
@@ -465,6 +474,15 @@ impl<R: ChainReader> IntegrityChecker<R> {
                         cap = RESPONSE_CAP,
                         "integrity: divergence confirmed, the answer was over the size cap"
                     ),
+                    Evidence::Unusable { read, answer } => tracing::warn!(
+                        provider = %provider.id,
+                        agreement = provider.agreement_id().map(|id| format!("{id:#x}")),
+                        height,
+                        probed_head = provider.last_height(),
+                        check = read,
+                        answer,
+                        "integrity: divergence confirmed, the answer was not the data"
+                    ),
                 },
             }
             counts[verdict as usize] += 1;
@@ -612,27 +630,52 @@ impl<R: ChainReader> IntegrityChecker<R> {
     }
 }
 
-/// The outcome from what the provider and the reference answered. One
-/// look's verdict, and the two answers that differed when it is a
-/// divergence. Only both reads answered and agreed is a match; stale
-/// wins over unknown, since it says something.
 /// Logs a provider's failed read and says what it means for the verdict.
 fn read_failure(provider: &Provider, read: &'static str, error: &ReadError) -> ReadFailure {
     tracing::debug!(provider = %provider.id, read, %error, "integrity: a read failed");
     match error {
         ReadError::TooLarge { .. } => ReadFailure::TooLarge,
-        _ => ReadFailure::Error,
+        ReadError::Rpc { code, message } => {
+            ReadFailure::Unusable(format!("a JSON-RPC error: {code} {message}"))
+        }
+        ReadError::Status(status) => ReadFailure::Unusable(format!("status {status}")),
+        ReadError::Unexpected(shape) => {
+            ReadFailure::Unusable(format!("an unexpected shape: {shape}"))
+        }
+        ReadError::Transport(_) => ReadFailure::Error,
     }
 }
 
+/// The outcome from what the provider and the reference answered. One
+/// look's verdict, and the two answers that differed when it is a
+/// divergence. Only both reads answered and agreed is a match; stale
+/// wins over unknown, since it says something.
 fn judge(answer: &Answers, expected: &Expected) -> (Verdict, Option<Evidence>) {
-    let finalized = &expected.finalized;
+    match judge_block(answer, &expected.finalized) {
+        (Verdict::Match, _) => judge_entity(answer, expected),
+        other => other,
+    }
+}
+
+/// The verdict of the block read alone.
+fn judge_block(answer: &Answers, finalized: &BlockFields) -> (Verdict, Option<Evidence>) {
     let block = match &answer.block {
         Err(ReadFailure::Error) => return (Verdict::Unknown, None),
         Err(ReadFailure::TooLarge) => {
             return (
                 Verdict::Divergence,
                 Some(Evidence::TooLarge { read: "block" }),
+            );
+        }
+        // Not what lag looks like: a node that has no such block yet
+        // answers null, below.
+        Err(ReadFailure::Unusable(unusable)) => {
+            return (
+                Verdict::Divergence,
+                Some(Evidence::Unusable {
+                    read: "block",
+                    answer: unusable.clone(),
+                }),
             );
         }
         Ok(None) => {
@@ -654,15 +697,25 @@ fn judge(answer: &Answers, expected: &Expected) -> (Verdict, Option<Evidence>) {
         }
         Ok(Some(block)) => block,
     };
-    if block != finalized {
-        return (
+    if block == finalized {
+        (Verdict::Match, None)
+    } else {
+        (
             Verdict::Divergence,
             Some(Evidence::Block {
                 reference: Box::new(finalized.clone()),
                 provider: Some(Box::new(block.clone())),
             }),
-        );
+        )
     }
+}
+
+/// The verdict of the entity read alone.
+fn judge_entity(answer: &Answers, expected: &Expected) -> (Verdict, Option<Evidence>) {
+    // With no entity from the reference, no entity is judged.
+    let Ok(reference) = &expected.entity else {
+        return (Verdict::Unknown, None);
+    };
     let served = match &answer.entity {
         Err(ReadFailure::Error) => return (Verdict::Unknown, None),
         Err(ReadFailure::TooLarge) => {
@@ -671,10 +724,16 @@ fn judge(answer: &Answers, expected: &Expected) -> (Verdict, Option<Evidence>) {
                 Some(Evidence::TooLarge { read: "entity" }),
             );
         }
+        Err(ReadFailure::Unusable(unusable)) => {
+            return (
+                Verdict::Divergence,
+                Some(Evidence::Unusable {
+                    read: "entity",
+                    answer: unusable.clone(),
+                }),
+            );
+        }
         Ok(served) => served,
-    };
-    let Ok(reference) = &expected.entity else {
-        return (Verdict::Unknown, None);
     };
     if served
         .as_ref()

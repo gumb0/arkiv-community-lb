@@ -30,6 +30,11 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
 - The entity check reads with `arkiv_getEntity`, the read clients
   make for one entity, in place of `arkiv_query` by key. A round
   costs the reference one head read more.
+- An integrity read that a provider answers with something that is
+  not the data is a divergence: a JSON-RPC error, a status that is
+  not a success, or a body that is not a block or an entity. Before,
+  it was unknown, so a provider answering these reads that way was
+  never judged. A timeout or a failed connection stays unknown.
 
 ### Fixed
 

@@ -29,7 +29,7 @@ use tokio::sync::watch;
 mod common;
 use common::{
     fake_chain::{FINALITY_LAG, FakeChain},
-    fake_provider::{FakeProvider, rpc_provider_on},
+    fake_provider::{FakeProvider, Unusable, rpc_provider_on},
 };
 
 const CHAIN_ID: u64 = 1337;
@@ -288,6 +288,79 @@ async fn an_answer_over_the_size_cap_is_a_divergence() {
         streak,
         "no health tick from a round"
     );
+}
+
+/// Every answer a provider can give that is not the data.
+const UNUSABLE: [Unusable; 4] = [
+    Unusable::RpcError,
+    Unusable::Status,
+    Unusable::NotJson,
+    Unusable::WrongShape,
+];
+
+#[tokio::test]
+async fn an_answer_to_the_entity_read_that_is_not_the_entity_is_a_divergence() {
+    // The reference answers the same read, and the provider's probes
+    // pass, so its node is there. As unknown, such an answer to these
+    // reads alone would be a way past every round.
+    for unusable in UNUSABLE {
+        let fleet = fleet(1).await;
+        *fleet.providers[0].unusable.lock().expect("unusable") = unusable;
+        fleet.providers[0]
+            .refuse_entities
+            .store(true, Ordering::Relaxed);
+        let provider = entry(&fleet.pool, 0);
+        let streak = provider.health_streak.load(Ordering::Relaxed);
+        fleet.checker.round().await;
+        assert!(!provider.is_eligible(), "{unusable:?}");
+        assert_eq!(
+            provider.last_verdict().map(|(v, _)| v),
+            Some(Verdict::Divergence),
+            "{unusable:?}"
+        );
+        assert_eq!(
+            provider.health_streak.load(Ordering::Relaxed),
+            streak,
+            "no health tick from a round"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_error_answer_is_unknown_when_the_reference_has_no_entity_to_compare() {
+    let fleet = fleet(1).await;
+    // A first round reads the page of keys, which the next one needs.
+    fleet.checker.round().await;
+    fleet.providers[0]
+        .refuse_entities
+        .store(true, Ordering::Relaxed);
+    fleet.chain.fail_queries("queries down");
+    fleet.checker.round().await;
+    let provider = entry(&fleet.pool, 0);
+    assert!(provider.is_eligible());
+    assert_eq!(
+        provider.last_verdict().map(|(v, _)| v),
+        Some(Verdict::Unknown)
+    );
+}
+
+#[tokio::test]
+async fn an_answer_to_the_block_read_that_is_not_the_block_is_a_divergence() {
+    for unusable in UNUSABLE {
+        let fleet = fleet(1).await;
+        *fleet.providers[0].unusable.lock().expect("unusable") = unusable;
+        let provider = entry(&fleet.pool, 0);
+        fleet.providers[0]
+            .refuse_blocks
+            .store(true, Ordering::Relaxed);
+        fleet.checker.round().await;
+        assert!(!provider.is_eligible(), "{unusable:?}");
+        assert_eq!(
+            provider.last_verdict().map(|(v, _)| v),
+            Some(Verdict::Divergence),
+            "{unusable:?}"
+        );
+    }
 }
 
 #[tokio::test]

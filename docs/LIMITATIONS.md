@@ -116,9 +116,9 @@ relay that passes each request on. What it does not cover:
 - **A relay that answers some reads by itself is not found.** The
   check measures time and does not read the answer. One fast answer
   in a window is enough, and it can be anything: an error, or an
-  entity kept from an earlier read. A wrong entity is the integrity
-  check's to catch, which reads entities with the same request
-  ([INTEGRITY.md](INTEGRITY.md)).
+  entity kept from an earlier read. A wrong entity or an error is
+  the integrity check's to catch, which reads entities with the same
+  request ([INTEGRITY.md](INTEGRITY.md)).
 - **A relay to the LB that changes the read is not held.** The public
   listener finds a timed read by its method name and its key as hex.
   A relay that writes the key with JSON escapes, or asks for the

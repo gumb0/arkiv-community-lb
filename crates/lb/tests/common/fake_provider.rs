@@ -70,6 +70,11 @@ pub struct FakeProvider {
     /// size cap, with a field the reader does not decode: valid
     /// answers too large to read.
     pub pad_answers: AtomicBool,
+    /// An answer that is not the data in place of every block, or
+    /// every entity; `unusable` says which kind.
+    pub refuse_blocks: AtomicBool,
+    pub refuse_entities: AtomicBool,
+    pub unusable: std::sync::Mutex<Unusable>,
     /// Block and entity reads held back this long, to time them out
     /// while the probes, which have the shorter timeout, stay quick.
     pub delay_ms: AtomicU64,
@@ -113,6 +118,9 @@ async fn serve(chain: FakeChain) -> (SocketAddr, Arc<FakeProvider>) {
         hide_entities: AtomicBool::new(false),
         hide_blocks: AtomicBool::new(false),
         pad_answers: AtomicBool::new(false),
+        refuse_blocks: AtomicBool::new(false),
+        refuse_entities: AtomicBool::new(false),
+        unusable: std::sync::Mutex::new(Unusable::RpcError),
         delay_ms: AtomicU64::new(0),
         delays_ms: std::sync::Mutex::new(Vec::new()),
         delayed: AtomicU64::new(0),
@@ -145,6 +153,29 @@ async fn serve(chain: FakeChain) -> (SocketAddr, Arc<FakeProvider>) {
             if let (Some("arkiv_getEntity"), Some(url)) = (method, forward_to) {
                 return forward(&url, body).await;
             }
+            let refused = match method {
+                Some("eth_getBlockByNumber") => state.refuse_blocks.load(Ordering::Relaxed),
+                Some("arkiv_getEntity") => state.refuse_entities.load(Ordering::Relaxed),
+                _ => false,
+            };
+            if refused {
+                let unusable = *state.unusable.lock().expect("unusable");
+                return match unusable {
+                    Unusable::RpcError => {
+                        let error = json!({"code": -32000, "message": "refused"});
+                        axum::Json(json!({"jsonrpc": "2.0", "id": id, "error": error}))
+                            .into_response()
+                    }
+                    Unusable::Status => {
+                        axum::http::StatusCode::INTERNAL_SERVER_ERROR.into_response()
+                    }
+                    Unusable::NotJson => "not json".into_response(),
+                    Unusable::WrongShape => {
+                        axum::Json(json!({"jsonrpc": "2.0", "id": id, "result": "0x1"}))
+                            .into_response()
+                    }
+                };
+            }
             let params = request.get("params").cloned().unwrap_or(Value::Null);
             let result = match request.get("method").and_then(Value::as_str) {
                 Some("eth_blockNumber") => {
@@ -167,6 +198,19 @@ async fn serve(chain: FakeChain) -> (SocketAddr, Arc<FakeProvider>) {
     let addr = listener.local_addr().expect("addr");
     tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
     (addr, rpc)
+}
+
+/// The answers a provider can give that are not the data.
+#[derive(Clone, Copy, Debug)]
+pub enum Unusable {
+    /// A JSON-RPC error.
+    RpcError,
+    /// A 500 with no body.
+    Status,
+    /// A 200 whose body is not JSON.
+    NotJson,
+    /// A JSON-RPC result that is neither a block nor an entity.
+    WrongShape,
 }
 
 /// Sends `body` on to `url` and returns the answer with its status; a

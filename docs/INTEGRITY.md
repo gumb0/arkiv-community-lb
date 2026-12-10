@@ -84,8 +84,8 @@ Reading at the head is also the only read the nodes answer today:
 Arkiv nodes do not yet serve state at past blocks, and a query pinned
 to one, however recent, is refused. An earlier design pinned both
 reads at the finalized height. Once nodes keep history, the head read
-still stays: a provider could refuse pinned reads, and a refused read
-is unknown, never a divergence.
+still stays: a node may keep less history than the reference, so a
+pinned read it refuses could not count against it.
 
 One key serves the whole fleet each round, and the reference is asked
 once, not once per provider, so a round costs the reference one block
@@ -147,7 +147,12 @@ Each provider gets one of four verdicts per round.
   - an answer is larger than the LB will read, 4 MiB. The reference's
     answer to the same read is a small fraction of that (a payload is
     at most 128 KiB), so an honest node's is too; as unknown, padding
-    would be a way past every round.
+    would be a way past every round;
+  - an answer is not the data: a JSON-RPC error, a status that is not
+    a success, or a body that is not a block or an entity. The
+    reference answered the same read, and a node that fails every
+    request fails its probes too; as unknown, such an answer to these
+    reads alone would be a way past every round.
 
   The round does not act on the first mismatch. It waits
   `confirm_after`, asks again, and only a second mismatch counts: one
@@ -161,7 +166,8 @@ Each provider gets one of four verdicts per round.
   block, so nobody is judged; or the reference could not answer the
   entity read, or answered no entity, or one that is not settled, so
   no entity is judged this round and the blocks alone are; or a
-  provider did not answer a round's read in time, which is unknown
+  provider did not answer a round's read, by a timeout or a failed
+  connection, which is unknown
   for that provider and not unhealthy, since liveness is the
   health check's job and a round must not count the same failure
   twice. An unknown changes nothing, in either direction.
@@ -272,10 +278,13 @@ work. Two fields, documented in `config.example.toml`:
   and daily, and most entities are written once, so this is not seen
   in practice.
 - **A provider that fails the round's reads on purpose.** A read that
-  errors or times out is unknown, never a verdict, since liveness is the
-  health check's job. A provider that answers its probes and errors on
-  everything else is never judged here; it errors on clients too, which
-  only replaying client requests would show. The same goes for a
+  times out or whose connection fails is unknown, never a verdict,
+  since liveness is the health check's job. A provider that answers
+  its probes and lets every other request time out is never judged
+  here; it fails clients too, and the Proxy fails over from it. A
+  provider that answers the round's two reads and gives clients a
+  JSON-RPC error for other requests is not judged either, which only
+  replaying client requests would show. The same goes for a
   provider that answers the checks and fails clients in any way the
   Proxy does not fail over from, an answer over the response cap for
   one ([LIMITATIONS.md](LIMITATIONS.md#serving)).

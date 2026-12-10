@@ -11,10 +11,10 @@ use std::{
 use alloy_primitives::Address;
 use lb::{
     chain::{
-        records::{Agreement, Record, Wei},
+        records::{Agreement, Attributes, Record, Wei},
         writer::Expiry,
     },
-    config::{Config, Integrity, Provider},
+    config::{Config, Integrity, Provider, RelayCheck},
     integrity::Verdict,
     jsonrpc::NO_HEALTHY_PROVIDER,
     pool::HealthSignal,
@@ -447,6 +447,46 @@ async fn a_configured_integrity_round_takes_a_liar_out_of_rotation() {
         nodes[1]["integrity_height"],
         fleet.chain.head() - FINALITY_LAG,
         "a verdict is stamped with the round's finalized height"
+    );
+
+    service.shutdown().await;
+}
+
+/// The configured relay check in the service: its task runs, on the
+/// page of keys the integrity check reads, and the window reaches
+/// `/nodes`.
+#[tokio::test]
+async fn a_configured_relay_check_times_the_providers() {
+    let mut fleet = integrity_fleet().await;
+    // The liar would fail the entity check, and this test is not about
+    // that.
+    fleet.liar.lie_entity.store(false, Ordering::Relaxed);
+    // More keys than providers, so no timed read waits for a key.
+    for _ in 0..3 {
+        fleet
+            .chain
+            .write_as(Address::ZERO, Attributes::default(), Expiry::Seconds(3600));
+    }
+    fleet.config.integrity = Some(INTEGRITY);
+    fleet.config.relay_check = Some(RelayCheck {
+        interval: Duration::from_millis(100),
+        window: 2,
+        admission_interval: Duration::from_millis(20),
+        ..RelayCheck::default()
+    });
+    let service = lb::service::start(fleet.config)
+        .await
+        .expect("service boots");
+    let admin = format!("http://{}", service.admin_addr);
+
+    let nodes = nodes_until(&admin, |nodes| {
+        nodes[0]["timed_read_floor_ms"].is_u64() && nodes[1]["timed_read_floor_ms"].is_u64()
+    })
+    .await;
+    assert!(nodes[0]["last_timed_read_secs_ago"].is_u64());
+    assert_eq!(
+        nodes[0]["served_total"], 0,
+        "a timed read is not a served request"
     );
 
     service.shutdown().await;

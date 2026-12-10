@@ -2,11 +2,17 @@
 //! from, and a fake provider serving it.
 
 use std::{
+    net::SocketAddr,
     sync::{Arc, atomic::Ordering},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use alloy_primitives::Address;
+use axum::{
+    Router,
+    body::{Body, Bytes},
+    response::{IntoResponse, Response},
+};
 use lb::{
     chain::{records::Attributes, writer::Expiry},
     config::{self, TIMED_READ_TIMEOUT},
@@ -14,6 +20,7 @@ use lb::{
     relay_check::{InFlight, RelayChecker, timed_read},
     sample_keys::SampleKeys,
 };
+use serde_json::json;
 use tokio::sync::watch;
 
 mod common;
@@ -102,6 +109,102 @@ async fn a_provider_that_does_not_answer_gives_no_time() {
     let setup = setup(1).await;
     setup.fake.down.store(true, Ordering::Relaxed);
     assert_eq!(setup.read().await, None);
+}
+
+/// A provider that answers every request with what `answer` makes, for
+/// the answers the fake provider does not give.
+async fn stub(answer: impl Fn() -> Response + Clone + Send + Sync + 'static) -> Arc<Provider> {
+    let app = Router::new().fallback(move || {
+        let answer = answer.clone();
+        async move { answer() }
+    });
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
+    provider_at(addr)
+}
+
+fn provider_at(addr: SocketAddr) -> Arc<Provider> {
+    let pool = Pool::new(&[config::Provider {
+        id: "stub".into(),
+        url: format!("http://{addr}"),
+    }])
+    .expect("the url parses");
+    pool.get("stub").expect("in the pool")
+}
+
+impl Setup {
+    /// A timed read at `provider`, with a key from this setup's page.
+    async fn read_at(&self, provider: &Arc<Provider>) -> Option<Duration> {
+        let claim = self
+            .in_flight
+            .claim(&self.keys, provider.clone())
+            .expect("a key");
+        timed_read(&self.client, claim).await
+    }
+}
+
+#[tokio::test]
+async fn a_json_rpc_error_counts_by_its_time() {
+    let setup = setup(1).await;
+    let provider = stub(|| {
+        let error = json!({"code": -32000, "message": "no"});
+        axum::Json(json!({"jsonrpc": "2.0", "id": 1, "error": error})).into_response()
+    })
+    .await;
+    let took = setup.read_at(&provider).await.expect("an answer");
+    assert!(took < TIMED_READ_TIMEOUT, "{took:?}");
+}
+
+#[tokio::test]
+async fn an_answer_that_is_not_json_counts_by_its_time() {
+    let setup = setup(1).await;
+    let provider = stub(|| "not json".into_response()).await;
+    let took = setup.read_at(&provider).await.expect("an answer");
+    assert!(took < TIMED_READ_TIMEOUT, "{took:?}");
+}
+
+#[tokio::test]
+async fn a_refused_connection_gives_no_time() {
+    let setup = setup(1).await;
+    // A port nothing listens on any more.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    drop(listener);
+    assert_eq!(setup.read_at(&provider_at(addr)).await, None);
+}
+
+/// A relay could send the headers at once and the body when the
+/// endpoint behind it has answered.
+#[tokio::test]
+async fn an_answer_is_timed_to_the_end_of_its_body() {
+    const BODY_AFTER: Duration = Duration::from_millis(300);
+    let setup = setup(1).await;
+    let provider = stub(|| {
+        let body = futures::stream::once(async {
+            tokio::time::sleep(BODY_AFTER).await;
+            Ok::<_, std::io::Error>(Bytes::from(r#"{"jsonrpc":"2.0","id":1,"result":null}"#))
+        });
+        Body::from_stream(body).into_response()
+    })
+    .await;
+    // The stub does what the test means: the headers come early.
+    let started = Instant::now();
+    let response = setup
+        .client
+        .post(provider.url.clone())
+        .send()
+        .await
+        .expect("headers");
+    assert!(started.elapsed() < BODY_AFTER, "the headers came late");
+    drop(response);
+
+    let took = setup.read_at(&provider).await.expect("an answer");
+    assert!(took >= BODY_AFTER, "{took:?}");
 }
 
 #[tokio::test]
@@ -349,6 +452,55 @@ async fn a_provider_unhealthy_when_due_is_read_once_it_is_healthy_again() {
     .await
     .expect("the read that was due goes out");
     fleet.shutdown().await;
+}
+
+#[tokio::test]
+async fn the_reads_of_the_schedule_reach_the_window() {
+    let fleet = fleet(INTERVAL, ADMISSION_INTERVAL).await;
+    fleet.read_page().await;
+    let provider = fleet.pool.snapshot()[0].clone();
+    let floor_reaches = |accept: fn(u32) -> bool| {
+        let provider = provider.clone();
+        tokio::time::timeout(Duration::from_secs(10), async move {
+            while !provider.timed_read_floor_ms().is_some_and(accept) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+    };
+    // Far above what the fake takes to answer when it is not held
+    // back.
+    const SLOW_MS: u32 = 60;
+    // The burst fills the window with fast answers. Only reads that
+    // come after it can push every one of them out.
+    floor_reaches(|floor| floor < SLOW_MS)
+        .await
+        .expect("the burst fills the window");
+    fleet.fakes[0]
+        .delay_ms
+        .store(SLOW_MS.into(), Ordering::Relaxed);
+    floor_reaches(|floor| floor >= SLOW_MS)
+        .await
+        .expect("a whole window of the schedule's reads");
+    fleet.shutdown().await;
+}
+
+/// The admission of a provider calls the burst and waits for it.
+#[tokio::test]
+async fn a_burst_with_no_page_read_returns_at_once() {
+    let setup = setup(1).await;
+    let checker = RelayChecker::new(
+        Arc::new(Pool::new(&[]).expect("an empty pool")),
+        setup.client.clone(),
+        Arc::new(SampleKeys::default()),
+        config::RelayCheck::default(),
+    );
+    tokio::time::timeout(
+        Duration::from_secs(1),
+        checker.burst(setup.provider.clone()),
+    )
+    .await
+    .expect("no wait between reads that are not sent");
+    assert!(setup.fake.asked_keys.lock().expect("asked keys").is_empty());
 }
 
 #[tokio::test]

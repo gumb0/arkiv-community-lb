@@ -105,6 +105,29 @@ itself:
 - A shutdown during a round waits for the round
   ([#47](https://github.com/gumb0/arkiv-community-lb/issues/47)).
 
+## Relay check
+
+The check is described in [RELAY_CHECK.md](RELAY_CHECK.md). It finds a
+relay that passes each request on. What it does not cover:
+
+- **A node far from the LB shows as a relay.** A node whose round trip
+  to the LB is as long as the delay never answers under it, gets the
+  relay verdict, and cannot serve this LB.
+- **A relay that answers some reads by itself is not found.** The
+  check measures time and does not read the answer. One fast answer
+  in a window is enough, and it can be anything: an error, or an
+  entity kept from an earlier read. A wrong entity is the integrity
+  check's to catch, which reads entities with the same request
+  ([INTEGRITY.md](INTEGRITY.md)).
+- **A relay to the LB that changes the read is not held.** The public
+  listener finds a timed read by its method name and its key as hex.
+  A relay that writes the key with JSON escapes, or asks for the
+  entity with `arkiv_query`, gets its answer without the delay.
+- **A flood can get every provider the verdict.** Requests that keep
+  every node's answers slower than the delay for a whole window take
+  all providers out. The LB has no rate limit of its own, so this
+  holds when nothing in front of it limits requests.
+
 ## Marketplace
 
 - **A provider is paid for traffic it sends itself.** The public

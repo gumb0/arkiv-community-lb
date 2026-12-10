@@ -98,6 +98,23 @@ A timed read that ran into its two-second timeout is a slow answer
 like any other. A provider that stops answering is usually taken out
 by its health first, and then gets no timed reads.
 
+## A relay to the LB itself
+
+A provider can also pass its requests on to the LB's own public
+endpoint, which adds no delay to a client's read. So the public
+listener looks for timed reads that come back to it: a request that
+asks for an entity and carries the key of a timed read in flight is
+held for `delay`, and then served like any other request. The timed
+read it belongs to is then as slow as one passed on to the official
+endpoint, and the same verdict follows.
+
+The held request is no proof against the provider whose timed read it
+names, since anyone can send that key, so it changes nothing by itself
+and is only logged.
+
+What the check does not catch is in
+[LIMITATIONS.md](LIMITATIONS.md#relay-check).
+
 ## Configuration
 
 The `[relay_check]` section of the config turns the check on; it needs

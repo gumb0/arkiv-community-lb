@@ -114,7 +114,11 @@ first-class concern, not an add-on.
   `record_timed_read`: a whole window with no time under the delay
   closes it, one time under the delay opens it, and the probes never
   do. `ineligibility_reason` names
-  the health signal first, then `integrity`, then `relay`. The two
+  the health signal first, then `integrity`, then `relay`. The Proxy
+  holds a request that names a timed read in flight for the delay and
+  then serves it: that makes a relay to the LB itself as slow as one
+  to the official endpoint. It is no verdict, since anyone can send
+  the key. The two
   checks share one page of sample keys,
   made by the service: the integrity checker alone reads it from the
   reference, and the relay check only takes keys from it.

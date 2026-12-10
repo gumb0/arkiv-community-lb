@@ -18,6 +18,7 @@ use lb::{
     integrity::Verdict,
     jsonrpc::NO_HEALTHY_PROVIDER,
     pool::HealthSignal,
+    sample_keys::SampleKeys,
 };
 
 mod common;
@@ -489,6 +490,121 @@ async fn a_configured_relay_check_times_the_providers() {
         nodes[0]["served_total"], 0,
         "a timed read is not a served request"
     );
+
+    service.shutdown().await;
+}
+
+/// Posts `body` to the public listener and says how long the answer
+/// took.
+async fn timed_post(public: &str, body: &serde_json::Value) -> Duration {
+    let started = std::time::Instant::now();
+    let response = reqwest::Client::new()
+        .post(public)
+        .json(body)
+        .send()
+        .await
+        .expect("the public listener answers");
+    assert_eq!(response.status(), 200);
+    response.bytes().await.expect("a body");
+    started.elapsed()
+}
+
+#[tokio::test]
+async fn a_request_naming_a_timed_read_in_flight_is_held_for_the_delay() {
+    // Long enough to tell a held request from one that is not.
+    const DELAY: Duration = Duration::from_millis(300);
+    let mut fleet = integrity_fleet().await;
+    fleet.liar.lie_entity.store(false, Ordering::Relaxed);
+    // More keys than providers, so no timed read waits for a key.
+    for _ in 0..3 {
+        fleet
+            .chain
+            .write_as(Address::ZERO, Attributes::default(), Expiry::Seconds(3600));
+    }
+    fleet.config.integrity = Some(INTEGRITY);
+    fleet.config.relay_check = Some(RelayCheck {
+        delay: DELAY,
+        // No timed read of the service's own after the start burst.
+        interval: Duration::from_secs(3600),
+        window: 2,
+        admission_interval: Duration::from_millis(20),
+    });
+    let service = lb::service::start(fleet.config)
+        .await
+        .expect("service boots");
+    let admin = format!("http://{}", service.admin_addr);
+    let public = format!("http://{}", service.public_addr);
+    // The start burst is over, so nothing is in flight.
+    nodes_until(&admin, |nodes| {
+        nodes[0]["timed_read_floor_ms"].is_u64() && nodes[1]["timed_read_floor_ms"].is_u64()
+    })
+    .await;
+
+    // A timed read in flight at the honest provider, held by the test.
+    let keys = SampleKeys::default();
+    let head = fleet.chain.head();
+    keys.load_if_due(&fleet.chain, head, head).await;
+    let honest = service.pool.snapshot()[0].clone();
+    let claim = service
+        .in_flight
+        .claim(&keys, honest.clone())
+        .expect("a key");
+    let read = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "arkiv_getEntity",
+        "params": [format!("{:#x}", claim.key())],
+    });
+
+    // Anyone can send that key. The request is held, and served.
+    let held = timed_post(&public, &read).await;
+    assert!(held >= DELAY, "{held:?}");
+    // The provider whose read it was is not judged by it.
+    assert!(!honest.has_relay_verdict());
+    assert!(honest.timed_read_floor_ms().expect("a full window") < DELAY.as_millis() as u32);
+
+    // With the timed read over, the same request is a client's read.
+    drop(claim);
+    let free = timed_post(&public, &read).await;
+    assert!(free < DELAY, "{free:?}");
+
+    service.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_provider_that_passes_its_reads_on_to_the_lb_gets_a_relay_verdict() {
+    let mut fleet = integrity_fleet().await;
+    fleet.liar.lie_entity.store(false, Ordering::Relaxed);
+    // More keys than providers, so no timed read waits for a key.
+    for _ in 0..3 {
+        fleet
+            .chain
+            .write_as(Address::ZERO, Attributes::default(), Expiry::Seconds(3600));
+    }
+    fleet.config.integrity = Some(INTEGRITY);
+    fleet.config.relay_check = Some(RelayCheck {
+        interval: Duration::from_millis(100),
+        window: 2,
+        admission_interval: Duration::from_millis(20),
+        ..RelayCheck::default()
+    });
+    let delay = RelayCheck::default().delay;
+    let service = lb::service::start(fleet.config)
+        .await
+        .expect("service boots");
+    let admin = format!("http://{}", service.admin_addr);
+    // The second provider runs no node for entity reads: it sends
+    // them to the LB's own public listener.
+    let relay = fleet.liar;
+    *relay.forward_entity_reads_to.lock().expect("forward") =
+        Some(format!("http://{}", service.public_addr));
+
+    // Each of its timed reads comes back to the LB, is held for the
+    // delay there, and so is as slow as the delay.
+    let nodes = nodes_until(&admin, |nodes| nodes[1]["ineligibility_reason"] == "relay").await;
+    assert!(nodes[1]["timed_read_floor_ms"].as_u64().expect("a floor") >= delay.as_millis() as u64);
+    assert_eq!(nodes[0]["eligible"], true, "the node is not judged by it");
+    assert!(nodes[0]["timed_read_floor_ms"].as_u64().expect("a floor") < delay.as_millis() as u64);
 
     service.shutdown().await;
 }

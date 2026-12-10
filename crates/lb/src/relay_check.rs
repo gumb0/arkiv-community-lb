@@ -27,7 +27,7 @@ use crate::{
 /// The keys of the timed reads under way, each with the provider it was
 /// sent to. A key is in flight at one provider at most, so a key seen
 /// again names one provider.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct InFlight {
     reads: Mutex<HashMap<EntityKey, Arc<Provider>>>,
 }
@@ -156,13 +156,14 @@ impl RelayChecker {
         pool: Arc<Pool>,
         client: reqwest::Client,
         keys: Arc<SampleKeys>,
+        in_flight: Arc<InFlight>,
         config: config::RelayCheck,
     ) -> Self {
         Self {
             pool,
             client,
             keys,
-            in_flight: Arc::default(),
+            in_flight,
             config,
         }
     }

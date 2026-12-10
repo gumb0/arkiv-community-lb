@@ -21,7 +21,7 @@ use crate::{
         agent::{self, Agent},
     },
     monitor, pool, proxy,
-    relay_check::RelayChecker,
+    relay_check::{InFlight, RelayChecker},
     sample_keys::SampleKeys,
     stats,
 };
@@ -35,6 +35,9 @@ pub struct Service {
     pub admin_addr: SocketAddr,
     pub pool: Arc<pool::Pool>,
     pub stats: Arc<Mutex<stats::Stats>>,
+    /// The relay check's timed reads under way. Here for the tests
+    /// only, which put a read in flight themselves.
+    pub in_flight: Arc<InFlight>,
     shutdown: watch::Sender<bool>,
     tasks: Vec<JoinHandle<()>>,
 }
@@ -213,11 +216,19 @@ pub async fn start_with<R: ChainReader + 'static, W: ChainWriter + 'static>(
 
     // One forwarder for both listeners: same client, same caps.
     let forwarder = Forwarder::new(client.clone(), &config.proxy);
+    // One set of timed reads in flight for the relay check, which
+    // fills it, and the Proxy, which looks its requests up in it.
+    let in_flight = Arc::new(InFlight::default());
     let state = Arc::new(proxy::ProxyState {
         pool: pool.clone(),
         forwarder: forwarder.clone(),
         config: config.proxy.clone(),
         flip_after: config.health.flip_after,
+        in_flight: in_flight.clone(),
+        relay_delay: config
+            .relay_check
+            .as_ref()
+            .map_or(Duration::ZERO, |relay_check| relay_check.delay),
     });
 
     let stats = Arc::new(Mutex::new(stats::Stats::load(&config.stats.file)));
@@ -253,6 +264,7 @@ pub async fn start_with<R: ChainReader + 'static, W: ChainWriter + 'static>(
             pool.clone(),
             client.clone(),
             sample_keys,
+            in_flight.clone(),
             relay_check.clone(),
         ));
         tasks.push(tokio::spawn(relay_checker.run(shutdown.subscribe())));
@@ -302,6 +314,7 @@ pub async fn start_with<R: ChainReader + 'static, W: ChainWriter + 'static>(
         admin_addr,
         pool,
         stats,
+        in_flight,
         shutdown,
         tasks,
     })

@@ -80,6 +80,10 @@ pub struct FakeProvider {
     /// How many reads took a delay from `delays_ms`, which picks the
     /// next one.
     delayed: AtomicU64,
+    /// When set, an `arkiv_getEntity` is not answered here: its body
+    /// is sent on to this URL as it came, and that answer is returned.
+    /// A provider that runs no node and passes its requests on.
+    pub forward_entity_reads_to: std::sync::Mutex<Option<String>>,
 }
 
 pub async fn rpc_provider(chain_id: u64) -> (SocketAddr, Arc<FakeProvider>) {
@@ -112,6 +116,7 @@ async fn serve(chain: FakeChain) -> (SocketAddr, Arc<FakeProvider>) {
         delay_ms: AtomicU64::new(0),
         delays_ms: std::sync::Mutex::new(Vec::new()),
         delayed: AtomicU64::new(0),
+        forward_entity_reads_to: std::sync::Mutex::new(None),
     });
     let state = rpc.clone();
     let app = Router::new().fallback(move |headers: HeaderMap, body: Bytes| {
@@ -130,6 +135,15 @@ async fn serve(chain: FakeChain) -> (SocketAddr, Arc<FakeProvider>) {
             let id = request.get("id").cloned().unwrap_or(Value::Null);
             if id != json!(0) {
                 state.served.fetch_add(1, Ordering::Relaxed);
+            }
+            let method = request.get("method").and_then(Value::as_str);
+            let forward_to = state
+                .forward_entity_reads_to
+                .lock()
+                .expect("forward")
+                .clone();
+            if let (Some("arkiv_getEntity"), Some(url)) = (method, forward_to) {
+                return forward(&url, body).await;
             }
             let params = request.get("params").cloned().unwrap_or(Value::Null);
             let result = match request.get("method").and_then(Value::as_str) {
@@ -153,6 +167,25 @@ async fn serve(chain: FakeChain) -> (SocketAddr, Arc<FakeProvider>) {
     let addr = listener.local_addr().expect("addr");
     tokio::spawn(async move { axum::serve(listener, app).await.expect("serve") });
     (addr, rpc)
+}
+
+/// Sends `body` on to `url` and returns the answer with its status; a
+/// 502 when the endpoint gave none.
+async fn forward(url: &str, body: Bytes) -> axum::response::Response {
+    let sent = reqwest::Client::new()
+        .post(url)
+        .header("content-type", "application/json")
+        .body(body)
+        .send()
+        .await;
+    let Ok(answer) = sent else {
+        return axum::http::StatusCode::BAD_GATEWAY.into_response();
+    };
+    let status = answer.status();
+    match answer.bytes().await {
+        Ok(body) => (status, [("content-type", "application/json")], body).into_response(),
+        Err(_) => axum::http::StatusCode::BAD_GATEWAY.into_response(),
+    }
 }
 
 impl FakeProvider {

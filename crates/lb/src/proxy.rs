@@ -1,7 +1,10 @@
 //! The public listener: the served JSON-RPC endpoint, with failover
 //! over the provider pool.
 
-use std::{sync::Arc, time::Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use axum::{
     Json, Router,
@@ -20,6 +23,7 @@ use crate::{
     forwarder::{Forwarder, Outcome, looks_like_json},
     jsonrpc,
     pool::{HealthSignal, Pool},
+    relay_check::InFlight,
 };
 
 pub struct ProxyState {
@@ -28,6 +32,12 @@ pub struct ProxyState {
     pub config: Proxy,
     /// Threshold for health flips; the Proxy only ever records failures.
     pub flip_after: u32,
+    /// The relay check's timed reads under way; always empty when the
+    /// check is off.
+    pub in_flight: Arc<InFlight>,
+    /// How long a request that names a timed read in flight is held:
+    /// the delay the official endpoint adds to a read.
+    pub relay_delay: Duration,
 }
 
 pub fn router(state: Arc<ProxyState>) -> Router {
@@ -69,10 +79,24 @@ async fn handle(
     State(state): State<Arc<ProxyState>>,
     body: Result<Bytes, BytesRejection>,
 ) -> Response {
-    match check_request(body) {
-        Ok(body) => forward_with_failover(&state, body).await,
-        Err(refusal) => refusal,
+    let body = match check_request(body) {
+        Ok(body) => body,
+        Err(refusal) => return refusal,
+    };
+    // A provider that passes its requests on to this endpoint sends
+    // its timed read here. Held for the delay, the read is as slow as
+    // one passed on to the official endpoint, and the relay check
+    // judges both the same way. The request is served all the same:
+    // anyone can send a key in flight, so it proves nothing about the
+    // provider whose read it is.
+    if let Some(provider) = state.in_flight.provider_named_in(&body) {
+        tracing::info!(
+            provider = %provider.id,
+            "a request names a timed read in flight and is held for the relay check's delay"
+        );
+        tokio::time::sleep(state.relay_delay).await;
     }
+    forward_with_failover(&state, body).await
 }
 
 /// The refusals answered before any provider is involved. Shared with

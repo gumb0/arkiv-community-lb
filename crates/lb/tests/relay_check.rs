@@ -427,6 +427,7 @@ async fn fleet(interval: Duration, admission_interval: Duration) -> Fleet {
         pool.clone(),
         reqwest::Client::new(),
         keys.clone(),
+        Arc::default(),
         config::RelayCheck {
             interval,
             window: WINDOW,
@@ -634,6 +635,7 @@ async fn a_burst_with_no_page_read_returns_at_once() {
         Arc::new(Pool::new(&[]).expect("an empty pool")),
         setup.client.clone(),
         Arc::new(SampleKeys::default()),
+        Arc::default(),
         config::RelayCheck::default(),
     );
     tokio::time::timeout(

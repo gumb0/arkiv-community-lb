@@ -188,8 +188,10 @@ confirm_after = "30s"
 [relay_check]
 # The delay the official RPC adds to every anonymous read; must be
 # the same value. A provider whose fastest timed read over a whole
-# window is this slow or slower is judged a relay. Under 2s, the
-# timed read's timeout.
+# window is this slow or slower is judged a relay. The public
+# listener holds a request for this long when it names a timed read
+# in flight, so a provider that passes its requests on to this LB is
+# as slow. Under 2s, the timed read's timeout.
 delay = "150ms"
 # How often each provider gets a timed read, on average: each wait is
 # this times a random factor between 0.5 and 1.5.

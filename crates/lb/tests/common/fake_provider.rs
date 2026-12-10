@@ -73,6 +73,13 @@ pub struct FakeProvider {
     /// Block and entity reads held back this long, to time them out
     /// while the probes, which have the shorter timeout, stay quick.
     pub delay_ms: AtomicU64,
+    /// When not empty, each such read is held back by the next of
+    /// these in turn, in place of `delay_ms`: a provider that is slow
+    /// at some reads and fast at others.
+    pub delays_ms: std::sync::Mutex<Vec<u64>>,
+    /// How many reads took a delay from `delays_ms`, which picks the
+    /// next one.
+    delayed: AtomicU64,
 }
 
 pub async fn rpc_provider(chain_id: u64) -> (SocketAddr, Arc<FakeProvider>) {
@@ -103,6 +110,8 @@ async fn serve(chain: FakeChain) -> (SocketAddr, Arc<FakeProvider>) {
         hide_blocks: AtomicBool::new(false),
         pad_answers: AtomicBool::new(false),
         delay_ms: AtomicU64::new(0),
+        delays_ms: std::sync::Mutex::new(Vec::new()),
+        delayed: AtomicU64::new(0),
     });
     let state = rpc.clone();
     let app = Router::new().fallback(move |headers: HeaderMap, body: Bytes| {
@@ -148,7 +157,13 @@ async fn serve(chain: FakeChain) -> (SocketAddr, Arc<FakeProvider>) {
 
 impl FakeProvider {
     async fn delay(&self) {
-        let delay = self.delay_ms.load(Ordering::Relaxed);
+        let delay = {
+            let delays = self.delays_ms.lock().expect("delays");
+            match delays.len() {
+                0 => self.delay_ms.load(Ordering::Relaxed),
+                len => delays[self.delayed.fetch_add(1, Ordering::Relaxed) as usize % len],
+            }
+        };
         if delay > 0 {
             tokio::time::sleep(Duration::from_millis(delay)).await;
         }

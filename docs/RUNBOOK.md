@@ -554,6 +554,13 @@ Symptom, then where to look.
     answers side by side. It comes back only by passing a later round,
     never by its probes; its agreement is not refreshed while it is
     out.
+  - `relay` — none of its last timed reads was faster than the
+    official endpoint's delay, so it is taken for a provider that
+    forwards requests and runs no node. The `relay check: no timed
+    read of a whole window was faster than the delay` warning holds
+    the times. It comes back at its first timed read under the delay,
+    never by its probes; its agreement is not refreshed while it is
+    out ([RELAY_CHECK.md](RELAY_CHECK.md#the-verdict-and-the-way-back)).
 - **A tunnel client is refused.** The operator's tunnel log has the
   reason the LB gave:
   - `no agreement 0x…` — the agreement has expired or was deleted.

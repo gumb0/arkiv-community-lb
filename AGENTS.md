@@ -80,7 +80,7 @@ first-class concern, not an add-on.
   breach may be the query's own fault. Provider state is atomics on the
   pool entry, mutated only through its methods (`record_health`,
   `record_served`, `seed_served`, `subtract_served`, `quarantine`,
-  `record_integrity`) —
+  `record_integrity`, `record_timed_read`) —
   never raw from other modules — and every eligibility flip logs
   exactly one event naming its source. Scheduling
   state (cadences, backoff clocks, the unanswered-probe streak behind
@@ -110,7 +110,10 @@ first-class concern, not an add-on.
   the request a client's SDK sends, in the same shape, so a provider
   cannot tell one from client traffic; it is not counted as served and
   is no health tick. Its verdict is a third gate on eligibility, a bit
-  of its own beside health and integrity; `ineligibility_reason` names
+  of its own beside health and integrity, moved only by
+  `record_timed_read`: a whole window with no time under the delay
+  closes it, one time under the delay opens it, and the probes never
+  do. `ineligibility_reason` names
   the health signal first, then `integrity`, then `relay`. The two
   checks share one page of sample keys,
   made by the service: the integrity checker alone reads it from the

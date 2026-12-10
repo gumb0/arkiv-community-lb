@@ -9,9 +9,6 @@ what it receives to another endpoint and returns that endpoint's answer;
 a *timed read* is one request of this check, whose answer time is
 measured.
 
-**Status:** the check measures and shows what it measured. It takes no
-provider out of rotation yet.
-
 ## Why it exists
 
 Providers are paid per request, and a request is cheapest to serve by
@@ -79,6 +76,27 @@ last one was recorded ([PROXY.md](PROXY.md#admin-node-view)).
 The fastest answer is the number that matters. A node sometimes answers
 slowly, when its line or its host is busy, but it also answers fast. A
 relay never answers faster than the endpoint behind it.
+
+## The verdict and the way back
+
+`delay` in the config is the delay the official endpoint adds to a
+read. A provider gets a **relay verdict** when its window is full and
+no time in it is under `delay`: with the default values, six timed
+reads in a row that each took 150 ms or more. One slow answer, or
+five, is no verdict.
+
+A provider with a relay verdict is out of rotation: it gets no client
+requests, and its agreement record is not refreshed. `/nodes` shows
+`relay` as its `ineligibility_reason`.
+
+The timed reads go on while the provider is out, and one answer under
+`delay` lifts the verdict at once. A relay to the official endpoint
+cannot give that answer, and a node that was slow for a while gives it
+at its next timed read. The probes never lift the verdict.
+
+A timed read that ran into its two-second timeout is a slow answer
+like any other. A provider that stops answering is usually taken out
+by its health first, and then gets no timed reads.
 
 ## Configuration
 

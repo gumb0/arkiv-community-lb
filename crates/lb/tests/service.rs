@@ -245,8 +245,9 @@ async fn nodes_is_a_current_view_of_the_pool() {
     // load the atomics again, not serve a cached snapshot.
     let provider = service.pool.snapshot()[0].clone();
     provider.record_health(false, 3, HealthSignal::Traffic);
-    provider.record_timed_read(Duration::from_millis(31), 2);
-    provider.record_timed_read(Duration::from_millis(18), 2);
+    let delay = Duration::from_millis(150);
+    provider.record_timed_read(Duration::from_millis(31), 2, delay);
+    provider.record_timed_read(Duration::from_millis(18), 2, delay);
     let before_flip: serde_json::Value = client
         .get(format!("{admin}/nodes"))
         .send()

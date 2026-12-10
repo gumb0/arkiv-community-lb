@@ -198,7 +198,7 @@ impl RelayChecker {
                 continue;
             };
             if let Some(time) = timed_read(&self.client, claim).await {
-                provider.record_timed_read(time, self.config.window);
+                provider.record_timed_read(time, self.config.window, self.config.delay);
             }
         }
     }
@@ -233,9 +233,10 @@ impl RelayChecker {
             let client = self.client.clone();
             let provider = provider.clone();
             let window = self.config.window;
+            let delay = self.config.delay;
             tokio::spawn(async move {
                 if let Some(time) = timed_read(&client, claim).await {
-                    provider.record_timed_read(time, window);
+                    provider.record_timed_read(time, window, delay);
                 }
             });
         }

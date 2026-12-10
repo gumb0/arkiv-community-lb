@@ -484,6 +484,74 @@ async fn the_reads_of_the_schedule_reach_the_window() {
     fleet.shutdown().await;
 }
 
+/// Slower than the default `delay` of 150 ms, and shorter than the
+/// task's tick, so each read has ended before the next goes out and
+/// the times reach the window in the order of the reads.
+const SLOW_MS: u64 = 170;
+
+/// Waits for `accept` to hold, ten seconds at most.
+async fn until(what: &str, accept: impl Fn() -> bool) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !accept() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("never happened: {what}"));
+}
+
+#[tokio::test]
+async fn a_provider_as_slow_as_the_delay_leaves_rotation_and_returns_when_fast() {
+    let fleet = fleet(INTERVAL, ADMISSION_INTERVAL).await;
+    fleet.fakes[0].delay_ms.store(SLOW_MS, Ordering::Relaxed);
+    fleet.read_page().await;
+    let slow = fleet.pool.snapshot()[0].clone();
+    let honest = fleet.pool.snapshot()[1].clone();
+
+    // The burst after the start is a whole window.
+    until("the relay verdict", || slow.has_relay_verdict()).await;
+    assert!(!slow.is_eligible());
+    assert_eq!(slow.ineligibility_reason(), Some("relay"));
+    assert!(
+        honest.is_eligible(),
+        "the other provider is not judged by it"
+    );
+
+    // Out of rotation it is still read, and one fast answer is enough.
+    fleet.fakes[0].delay_ms.store(0, Ordering::Relaxed);
+    until("the way back", || slow.is_eligible()).await;
+    fleet.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_provider_slow_at_most_reads_and_fast_at_some_keeps_no_verdict() {
+    // The fake answers slow, slow, fast, and so on, by the order its
+    // reads arrive in. The window is three, so any three reads in a
+    // row hold one fast answer.
+    //
+    // The reads must not overlap, or their answers reach the window in
+    // another order. With an interval of 1 s the schedule's first read
+    // goes out after the burst has ended.
+    let fleet = fleet(Duration::from_secs(1), ADMISSION_INTERVAL).await;
+    *fleet.fakes[0].delays_ms.lock().expect("delays") = vec![SLOW_MS, SLOW_MS, 0];
+    fleet.read_page().await;
+    let provider = fleet.pool.snapshot()[0].clone();
+
+    // Watched for six reads: the burst's three, and three of the
+    // schedule's, which replace every time the burst left in the
+    // window. A verdict given and lifted between two looks would be
+    // missed, so the looks are close together.
+    let watched_reads = WINDOW * 2;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while fleet.reads(0) < watched_reads {
+        assert!(!provider.has_relay_verdict(), "no window was all slow");
+        assert!(Instant::now() < deadline, "the reads never came");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(!provider.has_relay_verdict(), "no window was all slow");
+    fleet.shutdown().await;
+}
+
 /// The admission of a provider calls the burst and waits for it.
 #[tokio::test]
 async fn a_burst_with_no_page_read_returns_at_once() {

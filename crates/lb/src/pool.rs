@@ -298,8 +298,10 @@ impl Provider {
     }
 
     /// Records one timed read's answer time, keeping the last `window`
-    /// of them.
-    pub fn record_timed_read(&self, time: Duration, window: usize) {
+    /// of them, and judges the provider by them: a relay when no time
+    /// of a whole window is under `delay`, the delay the official
+    /// endpoint adds to a read.
+    pub fn record_timed_read(&self, time: Duration, window: usize, delay: Duration) {
         let millis = u32::try_from(time.as_millis()).unwrap_or(u32::MAX);
         let mut reads = self.timed_reads();
         reads.times.push_back(millis);
@@ -308,6 +310,30 @@ impl Provider {
         }
         reads.full = reads.times.len() == window;
         reads.last = Some(Instant::now());
+
+        let fast = |millis: u32| Duration::from_millis(millis.into()) < delay;
+        if fast(millis) {
+            // A relay to the official endpoint cannot answer this
+            // fast, so one such answer is enough, whatever the rest of
+            // the window says.
+            self.set_eligibility_and_log(Gate::Relay, true, HealthSignal::Relay);
+        } else if reads.full && !reads.times.iter().any(|time| fast(*time)) {
+            // A node answers slowly now and then, so only a whole
+            // window with no fast answer is a verdict. The evidence is
+            // logged when the verdict is new, not at every slow read
+            // after it.
+            if !self.has_relay_verdict() {
+                tracing::warn!(
+                    provider = %self.id,
+                    agreement = self.agreement_id().map(|id| format!("{id:#x}")),
+                    times_ms = ?reads.times,
+                    delay_ms = delay.as_millis() as u64,
+                    last_probe_ms = self.last_probe_ms(),
+                    "relay check: no timed read of a whole window was faster than the delay"
+                );
+            }
+            self.set_eligibility_and_log(Gate::Relay, false, HealthSignal::Relay);
+        }
     }
 
     /// The fastest answer in the window, in ms; `None` until the window
@@ -399,11 +425,6 @@ impl Provider {
     /// providers without probing them. The other gates are untouched.
     pub fn set_health(&self, value: bool) {
         self.set_eligibility(Gate::Health, value);
-    }
-
-    /// Opens or closes the relay gate by hand, for tests.
-    pub fn set_relay(&self, value: bool) {
-        self.set_eligibility(Gate::Relay, value);
     }
 
     /// Records one integrity verdict and the height it was given at.
@@ -740,7 +761,7 @@ mod tests {
         assert_eq!(provider.last_timed_read(), None);
         // 20 ms is the fastest, and the first to leave the window.
         for millis in [20, 300, 40, 500] {
-            provider.record_timed_read(Duration::from_millis(millis), 3);
+            provider.record_timed_read(Duration::from_millis(millis), 3, DELAY);
         }
         assert_eq!(provider.timed_read_floor_ms(), Some(40));
         assert!(provider.last_timed_read().is_some());
@@ -751,11 +772,76 @@ mod tests {
         let pool = pool(&["a"]);
         let provider = &pool.snapshot()[0];
         assert_eq!(provider.timed_read_floor_ms(), None);
-        provider.record_timed_read(Duration::from_millis(20), 3);
-        provider.record_timed_read(Duration::from_millis(30), 3);
+        provider.record_timed_read(Duration::from_millis(20), 3, DELAY);
+        provider.record_timed_read(Duration::from_millis(30), 3, DELAY);
         assert_eq!(provider.timed_read_floor_ms(), None);
-        provider.record_timed_read(Duration::from_millis(40), 3);
+        provider.record_timed_read(Duration::from_millis(40), 3, DELAY);
         assert_eq!(provider.timed_read_floor_ms(), Some(20));
+    }
+
+    /// The delay the relay tests judge by, and times on either side
+    /// of it.
+    const DELAY: Duration = Duration::from_millis(150);
+    const SLOW: Duration = Duration::from_millis(160);
+    const FAST: Duration = Duration::from_millis(20);
+
+    /// Records `count` timed reads of `time`, in a window of six.
+    fn timed_reads(provider: &Provider, count: usize, time: Duration) {
+        for _ in 0..count {
+            provider.record_timed_read(time, 6, DELAY);
+        }
+    }
+
+    #[test]
+    fn a_whole_window_of_slow_timed_reads_is_a_relay_verdict() {
+        let pool = pool(&["a"]);
+        let provider = &pool.snapshot()[0];
+        provider.set_health(true);
+        timed_reads(provider, 5, SLOW);
+        assert!(
+            provider.is_eligible(),
+            "a window not yet full judges nobody"
+        );
+        timed_reads(provider, 1, SLOW);
+        assert!(provider.has_relay_verdict());
+        assert!(!provider.is_eligible());
+        assert_eq!(provider.ineligibility_reason(), Some("relay"));
+    }
+
+    #[test]
+    fn an_answer_exactly_as_slow_as_the_delay_is_slow() {
+        let pool = pool(&["a"]);
+        let provider = &pool.snapshot()[0];
+        provider.set_health(true);
+        timed_reads(provider, 6, DELAY);
+        assert!(provider.has_relay_verdict());
+    }
+
+    #[test]
+    fn one_fast_timed_read_in_the_window_is_no_verdict() {
+        let pool = pool(&["a"]);
+        let provider = &pool.snapshot()[0];
+        provider.set_health(true);
+        timed_reads(provider, 1, FAST);
+        timed_reads(provider, 5, SLOW);
+        assert!(
+            provider.is_eligible(),
+            "the fast one is still in the window"
+        );
+        timed_reads(provider, 1, SLOW);
+        assert!(provider.has_relay_verdict(), "and now it has left");
+    }
+
+    #[test]
+    fn one_fast_timed_read_lifts_a_relay_verdict() {
+        let pool = pool(&["a"]);
+        let provider = &pool.snapshot()[0];
+        provider.set_health(true);
+        timed_reads(provider, 6, SLOW);
+        assert!(!provider.is_eligible());
+        timed_reads(provider, 1, FAST);
+        assert!(provider.is_eligible());
+        assert_eq!(provider.ineligibility_reason(), None);
     }
 
     #[test]
@@ -844,26 +930,11 @@ mod tests {
     }
 
     #[test]
-    fn a_closed_relay_gate_takes_a_healthy_provider_out() {
-        let pool = pool(&["a"]);
-        let provider = &pool.snapshot()[0];
-        provider.set_health(true);
-        assert!(provider.is_eligible(), "the relay gate is open at first");
-        provider.set_relay(false);
-        assert!(!provider.is_eligible());
-        assert!(provider.has_relay_verdict());
-        assert_eq!(provider.ineligibility_reason(), Some("relay"));
-        provider.set_relay(true);
-        assert!(provider.is_eligible());
-        assert_eq!(provider.ineligibility_reason(), None);
-    }
-
-    #[test]
     fn the_reason_names_health_first_then_integrity_then_relay() {
         let pool = pool(&["a"]);
         let provider = &pool.snapshot()[0];
         provider.set_health(true);
-        provider.set_relay(false);
+        timed_reads(provider, 6, SLOW);
         provider.record_integrity(Verdict::Divergence, 10);
         provider.quarantine(HealthSignal::Chain);
         assert_eq!(provider.ineligibility_reason(), Some("chain"));

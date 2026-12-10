@@ -296,6 +296,80 @@ async fn a_dropped_claim_takes_its_key_out_of_flight() {
 }
 
 #[tokio::test]
+async fn a_body_that_reads_a_key_in_flight_names_its_provider() {
+    let setup = setup(1).await;
+    let claim = setup
+        .in_flight
+        .claim(&setup.keys, setup.provider.clone())
+        .expect("a key");
+    let key = format!("{:x}", claim.key());
+    let upper = key.to_uppercase();
+    let bodies = [
+        // As the SDK writes it.
+        format!(r#"{{"jsonrpc":"2.0","id":7,"method":"arkiv_getEntity","params":["0x{key}"]}}"#),
+        // In a batch, after another request.
+        format!(
+            r#"[{{"jsonrpc":"2.0","id":1,"method":"eth_blockNumber","params":[]}},{{"jsonrpc":"2.0","id":2,"method":"arkiv_getEntity","params":["0x{key}"]}}]"#
+        ),
+        // Other spacing and field order.
+        format!(
+            "{{ \"params\" : [ \"0x{key}\" ],\n \"method\" : \"arkiv_getEntity\", \"id\": 7, \"jsonrpc\": \"2.0\" }}"
+        ),
+        // Upper case, in the key and in the method.
+        format!(r#"{{"jsonrpc":"2.0","id":7,"method":"ARKIV_GETENTITY","params":["0X{upper}"]}}"#),
+        // No 0x.
+        format!(r#"{{"jsonrpc":"2.0","id":7,"method":"arkiv_getEntity","params":["{key}"]}}"#),
+    ];
+    for body in bodies {
+        let named = setup.in_flight.provider_named_in(body.as_bytes());
+        assert_eq!(
+            named.map(|provider| provider.id.clone()),
+            Some("p0".to_string()),
+            "{body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn other_bodies_name_no_provider() {
+    let setup = setup(2).await;
+    let claim = setup
+        .in_flight
+        .claim(&setup.keys, setup.provider.clone())
+        .expect("a key");
+    let key = format!("{:x}", claim.key());
+    // The page's other key, which no timed read holds.
+    let other = setup
+        .in_flight
+        .claim(&setup.keys, setup.provider.clone())
+        .expect("the other key");
+    let free = format!("{:x}", other.key());
+    drop(other);
+    let bodies = [
+        // An entity read of a key not in flight.
+        format!(r#"{{"jsonrpc":"2.0","id":7,"method":"arkiv_getEntity","params":["0x{free}"]}}"#),
+        // Another method with the key in flight.
+        format!(r#"{{"jsonrpc":"2.0","id":7,"method":"arkiv_query","params":["$key = 0x{key}"]}}"#),
+        // The key in flight, cut short.
+        format!(
+            r#"{{"jsonrpc":"2.0","id":7,"method":"arkiv_getEntity","params":["0x{}"]}}"#,
+            &key[..60]
+        ),
+        String::new(),
+    ];
+    for body in bodies {
+        assert!(
+            setup.in_flight.provider_named_in(body.as_bytes()).is_none(),
+            "{body}"
+        );
+    }
+    // With the read over, its key names nobody.
+    drop(claim);
+    let body = format!(r#"{{"method":"arkiv_getEntity","params":["0x{key}"]}}"#);
+    assert!(setup.in_flight.provider_named_in(body.as_bytes()).is_none());
+}
+
+#[tokio::test]
 async fn a_page_never_read_gives_no_claim() {
     let setup = setup(1).await;
     let unread = SampleKeys::new(Duration::from_secs(3600));

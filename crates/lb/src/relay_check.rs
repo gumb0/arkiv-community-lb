@@ -9,6 +9,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use alloy_primitives::hex;
 use tokio::sync::watch;
 
 use crate::{
@@ -17,6 +18,7 @@ use crate::{
         records::EntityKey,
     },
     config::{self, TIMED_READ_TIMEOUT},
+    denylist::contains_ignore_case,
     integrity::RESPONSE_CAP,
     pool::{Pool, Provider},
     sample_keys::SampleKeys,
@@ -54,7 +56,34 @@ impl InFlight {
     pub fn contains(&self, key: &EntityKey) -> bool {
         self.reads().contains_key(key)
     }
+
+    /// The provider whose timed read a request body names, if any: the
+    /// body asks for an entity and holds a key in flight. A provider
+    /// that sends its timed read on to this LB sends such a body.
+    pub fn provider_named_in(&self, body: &[u8]) -> Option<Arc<Provider>> {
+        let reads = self.reads();
+        // Most requests end at one of these two checks: no timed read
+        // is under way, or the body is no entity read.
+        if reads.is_empty() || !contains_ignore_case(body, ENTITY_READ) {
+            return None;
+        }
+        // The body is searched as bytes and not parsed, so a key is
+        // found in a batch, in any spacing, in either case, and with
+        // or without its `0x`.
+        reads
+            .iter()
+            .find(|(key, _)| {
+                // On the stack: this runs for client requests.
+                let mut digits = [0u8; 64];
+                hex::encode_to_slice(key, &mut digits).expect("64 digits for 32 bytes");
+                contains_ignore_case(body, &digits)
+            })
+            .map(|(_, provider)| provider.clone())
+    }
 }
+
+/// The method of a timed read, as it is looked for in a request body.
+const ENTITY_READ: &[u8] = b"arkiv_getentity";
 
 /// A key in flight at one provider. Dropping it takes the key out of
 /// flight, however the read ended, a cancelled read included.

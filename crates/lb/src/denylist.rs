@@ -49,7 +49,8 @@ pub fn denied(body: &[u8]) -> Option<&'static str> {
         .find(|name| contains_ignore_case(body, name.as_bytes()))
 }
 
-fn contains_ignore_case(haystack: &[u8], needle: &[u8]) -> bool {
+/// Whether `needle` is in `haystack`, ASCII case ignored.
+pub(crate) fn contains_ignore_case(haystack: &[u8], needle: &[u8]) -> bool {
     if needle.len() > haystack.len() {
         return false;
     }

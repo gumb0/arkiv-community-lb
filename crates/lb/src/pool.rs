@@ -45,13 +45,14 @@ pub struct Provider {
     pub id: String,
     pub url: Url,
     pub source: Source,
-    /// The two gates on eligibility as one byte, a bit per gate, set
+    /// The three gates on eligibility as one byte, a bit per gate, set
     /// while that gate lets the provider through: health, by the probes,
-    /// and integrity, by the absence of a confirmed divergence. Eligible
-    /// is both bits set. One word, so a change to either gate sees the
-    /// other exactly, and a flip of what `eligible()` answers is logged
-    /// once. Read through `eligible`, `healthy` and
-    /// `serving_wrong_data`, written through `set_eligibility`; nothing
+    /// integrity, by the absence of a confirmed divergence, and relay,
+    /// by the absence of a relay verdict. Eligible is all bits set. One
+    /// word, so a change to one gate sees the others exactly, and a
+    /// flip of what `eligible()` answers is logged once. Read through
+    /// `eligible`, `healthy`, `serving_wrong_data` and
+    /// `judged_a_relay`, written through `set_eligibility`; nothing
     /// else touches the bits. Providers are born with the health bit
     /// clear: nothing is served until the first probes pass.
     eligibility: AtomicU8,
@@ -162,7 +163,7 @@ impl Provider {
             id,
             url,
             source,
-            eligibility: AtomicU8::new(Gate::Integrity.bit()),
+            eligibility: AtomicU8::new(Gate::Integrity.bit() | Gate::Relay.bit()),
             verdict: AtomicU8::new(0),
             verdict_height: AtomicU64::new(0),
             health_streak: AtomicI64::new(0),
@@ -343,7 +344,8 @@ impl Provider {
     /// unhealthy, its latest health signal's — for a fresh provider,
     /// `probe`, meaning no passing probe yet; while it is healthy but
     /// was found serving wrong data, `integrity`, and the last verdict
-    /// beside it says when. `None` while eligible.
+    /// beside it says when; while only the relay gate is closed,
+    /// `relay`. `None` while eligible.
     pub fn ineligibility_reason(&self) -> Option<&'static str> {
         if self.eligible() {
             return None;
@@ -352,7 +354,10 @@ impl Provider {
             return HealthSignal::from_code(self.last_health_source.load(Ordering::Relaxed))
                 .map(HealthSignal::as_str);
         }
-        Some(HealthSignal::Integrity.as_str())
+        if self.serving_wrong_data() {
+            return Some(HealthSignal::Integrity.as_str());
+        }
+        Some(HealthSignal::Relay.as_str())
     }
 
     fn record_health_source(&self, source: HealthSignal) {
@@ -369,7 +374,7 @@ impl Provider {
         }
     }
 
-    /// In rotation: both gates let it through.
+    /// In rotation: every gate lets it through.
     pub fn eligible(&self) -> bool {
         self.eligibility.load(Ordering::Relaxed) == ALL_GATES
     }
@@ -385,10 +390,20 @@ impl Provider {
         self.eligibility.load(Ordering::Relaxed) & Gate::Integrity.bit() == 0
     }
 
+    /// Judged a relay, and no fast answer to a timed read since.
+    pub fn judged_a_relay(&self) -> bool {
+        self.eligibility.load(Ordering::Relaxed) & Gate::Relay.bit() == 0
+    }
+
     /// Opens or closes the health gate by hand, for tests that place
-    /// providers without probing them. The integrity gate is untouched.
+    /// providers without probing them. The other gates are untouched.
     pub fn set_health(&self, value: bool) {
         self.set_eligibility(Gate::Health, value);
+    }
+
+    /// Opens or closes the relay gate by hand, for tests.
+    pub fn set_relay(&self, value: bool) {
+        self.set_eligibility(Gate::Relay, value);
     }
 
     /// Records one integrity verdict and the height it was given at.
@@ -494,7 +509,7 @@ impl Provider {
     }
 }
 
-/// The two gates on eligibility. Each has a bit in the entry's
+/// The three gates on eligibility. Each has a bit in the entry's
 /// eligibility byte, set while the gate lets the provider through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Gate {
@@ -503,6 +518,9 @@ enum Gate {
     Health,
     /// Cleared by a confirmed divergence; set by a passing round.
     Integrity,
+    /// Cleared by a relay verdict; set by a fast answer to a timed
+    /// read.
+    Relay,
 }
 
 impl Gate {
@@ -510,12 +528,13 @@ impl Gate {
         match self {
             Self::Health => 1,
             Self::Integrity => 2,
+            Self::Relay => 4,
         }
     }
 }
 
-/// Both bits set: eligible.
-const ALL_GATES: u8 = Gate::Health.bit() | Gate::Integrity.bit();
+/// All bits set: eligible.
+const ALL_GATES: u8 = Gate::Health.bit() | Gate::Integrity.bit() | Gate::Relay.bit();
 
 fn encode_verdict(verdict: Verdict) -> u8 {
     match verdict {
@@ -547,6 +566,8 @@ pub enum HealthSignal {
     /// A verdict from an integrity round: the second gate, never a
     /// tick on the streak.
     Integrity = 5,
+    /// A relay verdict from the timed reads: the third gate.
+    Relay = 6,
 }
 
 impl HealthSignal {
@@ -557,6 +578,7 @@ impl HealthSignal {
             3 => Some(Self::Lag),
             4 => Some(Self::Chain),
             5 => Some(Self::Integrity),
+            6 => Some(Self::Relay),
             _ => None,
         }
     }
@@ -568,6 +590,7 @@ impl HealthSignal {
             Self::Lag => "lag",
             Self::Chain => "chain",
             Self::Integrity => "integrity",
+            Self::Relay => "relay",
         }
     }
 }
@@ -815,6 +838,40 @@ mod tests {
             provider.record_health(true, 3, HealthSignal::Probe);
         }
         assert_eq!(provider.ineligibility_reason(), Some("integrity"));
+    }
+
+    #[test]
+    fn a_closed_relay_gate_takes_a_healthy_provider_out() {
+        let pool = pool(&["a"]);
+        let provider = &pool.snapshot()[0];
+        provider.set_health(true);
+        assert!(provider.eligible(), "the relay gate is open at first");
+        provider.set_relay(false);
+        assert!(!provider.eligible());
+        assert!(provider.judged_a_relay());
+        assert_eq!(provider.ineligibility_reason(), Some("relay"));
+        provider.set_relay(true);
+        assert!(provider.eligible());
+        assert_eq!(provider.ineligibility_reason(), None);
+    }
+
+    #[test]
+    fn the_reason_names_health_first_then_integrity_then_relay() {
+        let pool = pool(&["a"]);
+        let provider = &pool.snapshot()[0];
+        provider.set_health(true);
+        provider.set_relay(false);
+        provider.record_integrity(Verdict::Divergence, 10);
+        provider.quarantine(HealthSignal::Chain);
+        assert_eq!(provider.ineligibility_reason(), Some("chain"));
+        for _ in 0..3 {
+            provider.record_health(true, 3, HealthSignal::Probe);
+        }
+        assert_eq!(provider.ineligibility_reason(), Some("integrity"));
+        // A match lifts the integrity gate and leaves the relay gate.
+        provider.record_integrity(Verdict::Match, 11);
+        assert!(!provider.eligible());
+        assert_eq!(provider.ineligibility_reason(), Some("relay"));
     }
 
     #[test]

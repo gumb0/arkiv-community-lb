@@ -21,8 +21,9 @@ first-class concern, not an add-on.
   **expires** when it is no longer refreshed; it does not "lapse". The LB's
   own advertisement is the **LB listing**; a provider's request to join is
   an **offer** — never call either one a "listing" alone.
-- A provider is **eligible** when its probes pass and no integrity verdict
-  stands against it: in rotation, receiving traffic, and refreshed.
+- A provider is **eligible** when its probes pass and neither an
+  integrity verdict nor a relay verdict stands against it: in rotation,
+  receiving traffic, and refreshed.
   **Active** and **dormant** (tunnel up / down) are descriptive words only;
   no rule depends on them.
 - The in-memory set of provider entries is the **provider pool**. The chain
@@ -94,7 +95,7 @@ first-class concern, not an add-on.
   tasks, one rule, provider state moves only through the entry's methods.
   A confirmed divergence takes a provider out of rotation, and only a
   passing integrity round brings it back — never probe successes, or a
-  liar would be back within seconds. A provider is eligible when neither
+  liar would be back within seconds. A provider is eligible when no
   gate holds, and a round covers the providers whose health gate is clear,
   integrity-quarantined ones included. Stale is not lying: a provider
   behind the chain is left to the lag path, and an integrity read that
@@ -108,7 +109,10 @@ first-class concern, not an add-on.
   reads an answer: content is the integrity check's. A timed read is
   the request a client's SDK sends, in the same shape, so a provider
   cannot tell one from client traffic; it is not counted as served and
-  is no health tick. The two checks share one page of sample keys,
+  is no health tick. Its verdict is a third gate on eligibility, a bit
+  of its own beside health and integrity; `ineligibility_reason` names
+  the health signal first, then `integrity`, then `relay`. The two
+  checks share one page of sample keys,
   made by the service: the integrity checker alone reads it from the
   reference, and the relay check only takes keys from it.
 - **LB-generated JSON-RPC errors** use codes −32050…−32054 and every message

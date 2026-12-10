@@ -84,7 +84,10 @@ no separate snapshot or cache.
 - `ineligibility_reason` says why a provider is out of rotation:
   `probe`, `traffic`, `lag`, or `chain` — the source of its latest
   health signal — or `integrity`, a confirmed divergence
-  ([INTEGRITY.md](INTEGRITY.md)). It is `null` while the provider is
+  ([INTEGRITY.md](INTEGRITY.md)), or `relay`, a relay verdict
+  ([RELAY_CHECK.md](RELAY_CHECK.md)). When more than one holds, the
+  health signal is named first, then `integrity`, then `relay`. It is
+  `null` while the provider is
   eligible. A fresh provider reads `probe`: born ineligible, no
   passing probe yet.
 - `chain_verified` says the provider passed its last chain-identity

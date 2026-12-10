@@ -154,7 +154,11 @@ the tunnel: the tunnel server admits only clients that hold an
 agreement. Add a `[[providers]]` entry with its URL to `config.toml`
 and `docker compose restart lb`; it turns eligible after its first
 passing probes. Static providers are not paid: settle pays agreements
-only.
+only. They are checked like any other provider, by the integrity
+check and the relay check. So do not list the official endpoint, or
+anything that forwards to it, as a static provider with
+`[relay_check]` on: it gets a relay verdict and leaves rotation
+([RELAY_CHECK.md](RELAY_CHECK.md#the-verdict-and-the-way-back)).
 
 ## Day to day
 

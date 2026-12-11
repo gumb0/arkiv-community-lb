@@ -327,6 +327,30 @@ async fn an_answer_to_the_entity_read_that_is_not_the_entity_is_a_divergence() {
 }
 
 #[tokio::test]
+async fn one_answer_that_is_not_the_data_is_no_verdict() {
+    // A node that was busy for a moment: an error at the first look,
+    // the block at the second.
+    let fleet = fleet(1).await;
+    let busy = fleet.providers[0].clone();
+    busy.refuse_blocks.store(true, Ordering::Relaxed);
+    let checker = fleet.checker.clone();
+    let round = tokio::spawn(async move { checker.round().await });
+    let started = std::time::Instant::now();
+    while busy.requests.load(Ordering::Relaxed) == 0 {
+        assert!(started.elapsed() < Duration::from_secs(5), "no first look");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    busy.refuse_blocks.store(false, Ordering::Relaxed);
+    round.await.expect("round");
+    let provider = entry(&fleet.pool, 0);
+    assert!(provider.is_eligible());
+    assert_eq!(
+        provider.last_verdict().map(|(v, _)| v),
+        Some(Verdict::Match)
+    );
+}
+
+#[tokio::test]
 async fn an_error_answer_is_unknown_when_the_reference_has_no_entity_to_compare() {
     let fleet = fleet(1).await;
     // A first round reads the page of keys, which the next one needs.

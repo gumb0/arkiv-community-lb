@@ -112,6 +112,10 @@ The scenarios, each also runnable alone (`cargo run -p rig -- <name>`):
   request on to an endpoint that adds the delay: it gets a relay
   verdict and no traffic, while the integrity check matches it, since
   its data is right. The honest providers stay in rotation.
+- `relay-to-lb` — the same with a provider that passes every request
+  on to the LB's own public endpoint: the public listener holds the
+  requests that name its timed reads, which the log shows, and it
+  gets the relay verdict.
 - `offer-accepted` — the provider tooling from `arkiv-community-node`
   posts an offer; the LB parses it and accepts it; the tooling's
   `status` parses the agreement and the counter record the LB wrote,

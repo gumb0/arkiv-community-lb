@@ -47,7 +47,7 @@ const READY_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Scenario order for `rig all`: quick smokes first, the acceptance
 /// scenario last.
-const SCENARIOS: [&str; 11] = [
+const SCENARIOS: [&str; 12] = [
     "boot",
     "distribution",
     "denylist",
@@ -58,6 +58,7 @@ const SCENARIOS: [&str; 11] = [
     "frozen-head",
     "reference-down",
     "relay-to-delayed",
+    "relay-to-lb",
     "offer-accepted",
 ];
 
@@ -101,6 +102,7 @@ async fn scenario(name: &str) {
         "frozen-head" => frozen_head().await,
         "reference-down" => reference_down().await,
         "relay-to-delayed" => relay_to_delayed().await,
+        "relay-to-lb" => relay_to_lb().await,
         "offer-accepted" => offer_accepted().await,
         _ => unreachable!("scenario {name} is listed but not dispatched"),
     }
@@ -948,7 +950,81 @@ async fn relay_to_delayed() {
     );
     let mut lb = Lb::spawn(&root, &config, Some(node));
     wait_ready(&mut lb).await;
+    expect_relay_verdict(&lb).await;
 
+    drop(lb);
+    drop(relays);
+    drop(writer);
+    drop(fleet);
+    println!("rig: ok");
+}
+
+/// A provider that passes every request on to the LB's own public
+/// endpoint gets a relay verdict: the public listener holds the
+/// request that names its timed read for the delay.
+async fn relay_to_lb() {
+    let root = workspace_root();
+    let fleet = Fleet::start(&root, 1, BASE_PORT);
+    let chain_id = fleet.chain_id();
+    let node = &fleet.nodes()[0].url;
+    let writer = Writer::start(&root, node, WRITER_PORT).await;
+    // Before the LB starts: it reads the page of live entities once.
+    writer.create_entities(10).await;
+    let mut relays = Servers(Vec::new());
+    let lb_public = format!("http://{LB_PUBLIC}");
+    let providers = [
+        (
+            "honest-0",
+            start_relay(&mut relays, node, Behaviour::default()).await,
+        ),
+        (
+            "honest-1",
+            start_relay(&mut relays, node, Behaviour::default()).await,
+        ),
+        (
+            "relay",
+            start_relay(&mut relays, &lb_public, Behaviour::default()).await,
+        ),
+    ];
+    println!("rig: 2 honest providers, and one passing requests on to the LB itself");
+
+    let config = render_marketplace_config(
+        &root,
+        &providers,
+        chain_id,
+        &writer.url,
+        // The relay's first chain check is asked of an LB with nobody
+        // in rotation yet and fails, so it is asked again at every
+        // probe round.
+        "chainid_check_interval = \"0s\"\n",
+        "",
+        &relay_check_config(),
+    );
+    let mut lb = Lb::spawn(&root, &config, Some(node));
+    wait_ready(&mut lb).await;
+    expect_relay_verdict(&lb).await;
+    let log = std::fs::read_to_string(&lb.log).expect("read lb.log");
+    assert!(
+        log.lines().any(
+            |line| line.contains("a request names a timed read in flight and is held")
+                && line.contains("provider=relay")
+        ),
+        "the event of a held request naming the relay is in {}",
+        lb.log.display()
+    );
+
+    drop(lb);
+    drop(relays);
+    drop(writer);
+    drop(fleet);
+    println!("rig: ok");
+}
+
+/// What both relay scenarios end in: the provider `relay` is out with
+/// a relay verdict and its evidence in the log, the integrity check
+/// has nothing against it, and the providers `honest-0` and `honest-1`
+/// keep a fast read in a full window and carry the traffic.
+async fn expect_relay_verdict(lb: &Lb) {
     let started = Instant::now();
     wait_nodes("the relay verdict", Duration::from_secs(90), |nodes| {
         provider(nodes, "relay")["ineligibility_reason"] == "relay"
@@ -1003,12 +1079,6 @@ async fn relay_to_delayed() {
     let relay = provider(&nodes, "relay");
     assert_eq!(relay["served_total"], served_before, "no traffic: {relay}");
     assert_eq!(relay["ineligibility_reason"], "relay", "{relay}");
-
-    drop(lb);
-    drop(relays);
-    drop(writer);
-    drop(fleet);
-    println!("rig: ok");
 }
 
 /// A config with the marketplace on, pointed at the sidecar: the

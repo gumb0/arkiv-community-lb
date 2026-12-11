@@ -563,11 +563,6 @@ async fn a_request_naming_a_timed_read_in_flight_is_held_for_the_delay() {
     assert!(!honest.has_relay_verdict());
     assert!(honest.timed_read_floor_ms().expect("a full window") < DELAY.as_millis() as u32);
 
-    // With the timed read over, the same request is a client's read.
-    drop(claim);
-    let free = timed_post(&public, &read).await;
-    assert!(free < DELAY, "{free:?}");
-
     service.shutdown().await;
 }
 

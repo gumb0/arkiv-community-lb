@@ -108,6 +108,10 @@ The scenarios, each also runnable alone (`cargo run -p rig -- <name>`):
 - `reference-down` — the reference taken away judges nobody: every
   verdict stands, every provider keeps serving, and the rounds judge
   again once it is back.
+- `relay-to-delayed` — one provider runs no node and passes every
+  request on to an endpoint that adds the delay: it gets a relay
+  verdict and no traffic, while the integrity check matches it, since
+  its data is right. The honest providers stay in rotation.
 - `offer-accepted` — the provider tooling from `arkiv-community-node`
   posts an offer; the LB parses it and accepts it; the tooling's
   `status` parses the agreement and the counter record the LB wrote,

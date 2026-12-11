@@ -70,6 +70,32 @@ impl Writer {
         identity["address"].as_str().expect("an address").to_owned()
     }
 
+    /// Writes `count` entities that outlive the scenario, so the chain
+    /// has more live entities than the LB's own listing: the checks
+    /// sample their keys from those.
+    pub async fn create_entities(&self, count: usize) {
+        let client = reqwest::Client::new();
+        for number in 0..count {
+            let body = serde_json::json!({
+                "attributes": {
+                    "kind": { "type": "str", "value": "rig.sample" },
+                    "number": { "type": "i32", "value": number },
+                    "payload": { "type": "bytes", "value": "0x726967", "indexed": false },
+                },
+                "expiration": { "blocks": 100_000 },
+            });
+            let response = client
+                .post(format!("{}create", self.url))
+                .json(&body)
+                .send()
+                .await
+                .expect("the sidecar answers /create");
+            let status = response.status();
+            let text = response.text().await.unwrap_or_default();
+            assert!(status.is_success(), "create failed ({status}): {text}");
+        }
+    }
+
     async fn wait_identity(&mut self, log: &Path) {
         let started = Instant::now();
         let url = format!("{}identity", self.url);

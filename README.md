@@ -65,22 +65,13 @@ not operator-chosen.
   operations in [docs/RUNBOOK.md](docs/RUNBOOK.md), the tunnel decision
   and measurements in [docs/TUNNELING.md](docs/TUNNELING.md).
 - **The test rig** (`crates/rig/`): scenarios that drive the shipped
-  LB binary over real dev-node containers — boot, load distribution,
-  method denial, admin forward to a quarantined node, kill and
-  recovery under load, a provider lying about entities or blocks taken
-  out by the integrity checks, one stuck behind the chain handled as
-  lag, the reference taken away judging nobody, and the provider
-  tooling's offer accepted and its agreement read back and its tunnel
-  token admitted. `rig all` runs every scenario; `rig load` is a
-  standalone load generator pointable at any endpoint; `rig relay`
-  stands in front of any node and relays it honestly, or with
-  `--lie entity` or `--lie block` alters the entities or the blocks it
-  serves, to watch the integrity checks catch a provider, or with
-  `--lie frozen-head` looks stuck behind the chain; `--delay-ms` and
-  `--entity-delays-ms` make it answer late, for the relay check. Runs
-  locally and as a CI workflow, on demand and weekly. The testing
-  approach across the repository is
-  [docs/TESTING.md](docs/TESTING.md).
+  LB binary over real dev-node containers, a load generator
+  (`rig load`), and a relay that stands in front of any node and can
+  lie or answer late (`rig relay`). `rig all` runs every scenario,
+  locally and as a CI workflow, on demand and weekly. The scenarios
+  and the commands are in
+  [docs/TESTING.md](docs/TESTING.md#the-rig), with the testing
+  approach across the repository.
 
 The node-operator side lives in the companion repo,
 [arkiv-community-node](https://github.com/gumb0/arkiv-community-node).

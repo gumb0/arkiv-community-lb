@@ -47,7 +47,7 @@ const READY_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Scenario order for `rig all`: quick smokes first, the acceptance
 /// scenario last.
-const SCENARIOS: [&str; 10] = [
+const SCENARIOS: [&str; 11] = [
     "boot",
     "distribution",
     "denylist",
@@ -57,6 +57,7 @@ const SCENARIOS: [&str; 10] = [
     "wrong-block",
     "frozen-head",
     "reference-down",
+    "relay-to-delayed",
     "offer-accepted",
 ];
 
@@ -99,6 +100,7 @@ async fn scenario(name: &str) {
         "wrong-block" => liar(relay::Lie::Block, "block").await,
         "frozen-head" => frozen_head().await,
         "reference-down" => reference_down().await,
+        "relay-to-delayed" => relay_to_delayed().await,
         "offer-accepted" => offer_accepted().await,
         _ => unreachable!("scenario {name} is listed but not dispatched"),
     }
@@ -876,6 +878,131 @@ async fn liar(lie: relay::Lie, check: &str) {
 
     // Torn down in this order: the LB before the providers and the
     // sidecar it talks to, the chain last.
+    drop(lb);
+    drop(relays);
+    drop(writer);
+    drop(fleet);
+    println!("rig: ok");
+}
+
+/// The delay of `[relay_check]` in the relay scenarios, the shipped
+/// default, and what the stand-in for a delayed endpoint adds.
+const RELAY_DELAY: Duration = Duration::from_millis(150);
+
+/// The checks' sections for the relay scenarios: short intervals, so a
+/// window of timed reads fills in seconds.
+fn relay_check_config() -> String {
+    format!(
+        "[integrity]\ninterval = \"5s\"\nconfirm_after = \"2s\"\n\n\
+         [relay_check]\ndelay = \"{}ms\"\ninterval = \"2s\"\nwindow = 3\n\
+         admission_interval = \"500ms\"\n",
+        RELAY_DELAY.as_millis()
+    )
+}
+
+/// A provider that runs no node and passes every request on to an
+/// endpoint that adds the delay gets a relay verdict and no traffic.
+/// Its data is right, so the integrity check matches it; the honest
+/// providers keep a full window with a fast read and carry the traffic.
+async fn relay_to_delayed() {
+    let root = workspace_root();
+    let fleet = Fleet::start(&root, 1, BASE_PORT);
+    let chain_id = fleet.chain_id();
+    let node = &fleet.nodes()[0].url;
+    let writer = Writer::start(&root, node, WRITER_PORT).await;
+    // Before the LB starts: it reads the page of live entities once.
+    writer.create_entities(10).await;
+    let mut relays = Servers(Vec::new());
+    let delayed = Behaviour {
+        delay: RELAY_DELAY,
+        ..Behaviour::default()
+    };
+    let delayed_endpoint = start_relay(&mut relays, node, delayed).await;
+    let providers = [
+        (
+            "honest-0",
+            start_relay(&mut relays, node, Behaviour::default()).await,
+        ),
+        (
+            "honest-1",
+            start_relay(&mut relays, node, Behaviour::default()).await,
+        ),
+        (
+            "relay",
+            start_relay(&mut relays, &delayed_endpoint, Behaviour::default()).await,
+        ),
+    ];
+    println!(
+        "rig: 2 honest providers, and one passing requests on to an endpoint adding {RELAY_DELAY:?}"
+    );
+
+    let config = render_marketplace_config(
+        &root,
+        &providers,
+        chain_id,
+        &writer.url,
+        "",
+        "",
+        &relay_check_config(),
+    );
+    let mut lb = Lb::spawn(&root, &config, Some(node));
+    wait_ready(&mut lb).await;
+
+    let started = Instant::now();
+    wait_nodes("the relay verdict", Duration::from_secs(90), |nodes| {
+        provider(nodes, "relay")["ineligibility_reason"] == "relay"
+    })
+    .await;
+    println!(
+        "rig: relay verdict {:.1}s after ready",
+        started.elapsed().as_secs_f32()
+    );
+    let log = std::fs::read_to_string(&lb.log).expect("read lb.log");
+    assert!(
+        log.lines().any(|line| line
+            .contains("no timed read of a whole window was faster than the delay")
+            && line.contains("provider=relay")),
+        "the evidence event naming the relay is in {}",
+        lb.log.display()
+    );
+
+    // Right data served late: the integrity check has nothing against it.
+    wait_nodes(
+        "the relay matched by integrity, the honest windows full",
+        Duration::from_secs(60),
+        |nodes| {
+            provider(nodes, "relay")["integrity_verdict"] == "match"
+                && ["honest-0", "honest-1"]
+                    .iter()
+                    .all(|id| !provider(nodes, id)["timed_read_floor_ms"].is_null())
+        },
+    )
+    .await;
+    let nodes = fetch_nodes().await;
+    for id in ["honest-0", "honest-1"] {
+        let honest = provider(&nodes, id);
+        assert_eq!(honest["eligible"], true, "{honest}");
+        let floor = honest["timed_read_floor_ms"].as_u64().expect("a floor");
+        assert!(floor < RELAY_DELAY.as_millis() as u64, "{honest}");
+    }
+
+    let served_before = provider(&nodes, "relay")["served_total"].clone();
+    let stats = load::run(
+        &format!("http://{LB_PUBLIC}"),
+        load::Requests::Cheap,
+        4,
+        Duration::from_secs(3),
+        None,
+        Arc::new(AtomicBool::new(false)),
+    )
+    .await;
+    assert_eq!(stats.failed, 0, "clients see nothing of the relay");
+    assert!(stats.ok > 0, "the load ran");
+    let nodes = fetch_nodes().await;
+    let relay = provider(&nodes, "relay");
+    assert_eq!(relay["served_total"], served_before, "no traffic: {relay}");
+    assert_eq!(relay["ineligibility_reason"], "relay", "{relay}");
+
     drop(lb);
     drop(relays);
     drop(writer);

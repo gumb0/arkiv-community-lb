@@ -586,9 +586,19 @@ impl<R: ChainReader> IntegrityChecker<R> {
     /// Every provider read at once, then the comparison.
     async fn check(&self, providers: &[Arc<Provider>], expected: &Expected) -> Vec<Finding> {
         futures::stream::iter(providers.iter().cloned())
-            .map(|provider| async move { self.ask(provider, expected).await })
-            .buffer_unordered(CONCURRENT_READS)
-            .map(|answer| {
+            .map(|provider| async move {
+                // Health can go during a round, most of all in the
+                // wait before the second look. What an unhealthy
+                // provider answers is the probes' to judge, so it is
+                // not asked.
+                if !provider.is_healthy() {
+                    return Finding {
+                        provider,
+                        verdict: Verdict::Unknown,
+                        evidence: None,
+                    };
+                }
+                let answer = self.ask(provider, expected).await;
                 let (verdict, evidence) = judge(&answer, expected);
                 Finding {
                     provider: answer.provider,
@@ -596,6 +606,7 @@ impl<R: ChainReader> IntegrityChecker<R> {
                     evidence,
                 }
             })
+            .buffer_unordered(CONCURRENT_READS)
             .collect()
             .await
     }

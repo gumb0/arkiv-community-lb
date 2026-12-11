@@ -97,7 +97,8 @@ operator behind several identities. Open issues on the mechanism
 itself:
 
 - A divergence whose second look comes back unknown is forgotten
-  until a later round sees it twice again
+  until a later round sees it twice again. So is one whose provider
+  turned unhealthy before the second look
   ([#46](https://github.com/gumb0/arkiv-community-lb/issues/46)).
 - The entity check compares attributes in the node's order, so two
   honest nodes that order them differently would diverge

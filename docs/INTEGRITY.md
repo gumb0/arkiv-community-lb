@@ -192,7 +192,9 @@ An integrity failure clears only when the provider passes an integrity
 round. The rounds keep running over providers that are out for
 integrity and healthy otherwise, which is how one that fixes itself gets
 back. A provider that is out for health is not checked at all until it
-is healthy again: its answers would mean nothing.
+is healthy again: its answers would mean nothing. That holds within a
+round too: one whose health went between the two looks is not asked
+again, and the round leaves it unknown.
 
 The first round runs as soon as the LB has admitted its providers after
 a start, then every `interval`. What a round decided is not kept across

@@ -327,6 +327,36 @@ async fn an_answer_to_the_entity_read_that_is_not_the_entity_is_a_divergence() {
 }
 
 #[tokio::test]
+async fn a_provider_unhealthy_by_the_second_look_is_not_asked_again() {
+    // A node that turned busy as the round started: a status at the
+    // first look, and its probes take it out during the wait.
+    let fleet = fleet(1).await;
+    let busy = fleet.providers[0].clone();
+    *busy.unusable.lock().expect("unusable") = Unusable::Status;
+    busy.refuse_blocks.store(true, Ordering::Relaxed);
+    let provider = entry(&fleet.pool, 0);
+    let checker = fleet.checker.clone();
+    let round = tokio::spawn(async move { checker.round().await });
+    let started = std::time::Instant::now();
+    while busy.requests.load(Ordering::Relaxed) == 0 {
+        assert!(started.elapsed() < Duration::from_secs(5), "no first look");
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    provider.quarantine(HealthSignal::Probe);
+    round.await.expect("round");
+    assert!(!provider.serving_wrong_data(), "health's to judge");
+    assert_eq!(
+        provider.last_verdict().map(|(v, _)| v),
+        Some(Verdict::Unknown)
+    );
+    assert_eq!(
+        busy.requests.load(Ordering::Relaxed),
+        2,
+        "the first look's two reads and no more"
+    );
+}
+
+#[tokio::test]
 async fn one_answer_that_is_not_the_data_is_no_verdict() {
     // A node that was busy for a moment: an error at the first look,
     // the block at the second.

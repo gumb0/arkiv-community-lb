@@ -61,24 +61,29 @@ impl InFlight {
     /// body asks for an entity and holds a key in flight. A provider
     /// that sends its timed read on to this LB sends such a body.
     pub fn provider_named_in(&self, body: &[u8]) -> Option<Arc<Provider>> {
-        let reads = self.reads();
         // Most requests end at one of these two checks: no timed read
         // is under way, or the body is no entity read.
-        if reads.is_empty() || !contains_ignore_case(body, ENTITY_READ) {
+        if self.reads().is_empty() || !contains_ignore_case(body, ENTITY_READ) {
             return None;
         }
+        // Copied out, so the lock is not held over the search: a large
+        // body takes a while, and every request waits on this lock.
+        let reads: Vec<(EntityKey, Arc<Provider>)> = self
+            .reads()
+            .iter()
+            .map(|(key, provider)| (*key, provider.clone()))
+            .collect();
         // The body is searched as bytes and not parsed, so a key is
         // found in a batch, in any spacing, in either case, and with
         // or without its `0x`.
         reads
-            .iter()
+            .into_iter()
             .find(|(key, _)| {
-                // On the stack: this runs for client requests.
                 let mut digits = [0u8; 64];
                 hex::encode_to_slice(key, &mut digits).expect("64 digits for 32 bytes");
                 contains_ignore_case(body, &digits)
             })
-            .map(|(_, provider)| provider.clone())
+            .map(|(_, provider)| provider)
     }
 }
 

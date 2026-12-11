@@ -4,7 +4,13 @@
 //! a live provider can be made to lie on demand. A test counterparty,
 //! never a shipped component.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 
 use axum::{
     Router,
@@ -32,17 +38,64 @@ pub enum Lie {
     FrozenHead,
 }
 
+/// What a relay does besides passing requests on, chosen at start.
+#[derive(Debug, Clone, Default)]
+pub struct Behaviour {
+    pub lie: Option<Lie>,
+    /// Every request waits this long before it is passed on: an
+    /// endpoint that holds each read for a fixed delay.
+    pub delay: Duration,
+    /// The waits of successive `arkiv_getEntity` requests, in turn and
+    /// then from the start again: a node that answers some entity reads
+    /// slowly and some fast. Empty for no wait.
+    pub entity_delays: Vec<Duration>,
+}
+
+impl From<Lie> for Behaviour {
+    fn from(lie: Lie) -> Self {
+        Self {
+            lie: Some(lie),
+            ..Self::default()
+        }
+    }
+}
+
 /// Relays every request on `listener` to `upstream` until the process
 /// ends.
-pub async fn serve(listener: TcpListener, upstream: reqwest::Url, lie: Option<Lie>) {
+pub async fn serve(listener: TcpListener, upstream: reqwest::Url, behaviour: Behaviour) {
     let client = reqwest::Client::new();
     // The head the frozen-head lie keeps answering, once it has one.
     let frozen = Arc::new(Mutex::new(None));
+    let behaviour = Arc::new(behaviour);
+    // How many entity reads have come, which picks the next wait.
+    let entity_reads = Arc::new(AtomicUsize::new(0));
     let app = Router::new().fallback(move |body: Bytes| {
         let (client, upstream, frozen) = (client.clone(), upstream.clone(), frozen.clone());
-        async move { relay(&client, upstream, body, lie, &frozen).await }
+        let (behaviour, entity_reads) = (behaviour.clone(), entity_reads.clone());
+        async move {
+            let wait =
+                behaviour.delay + entity_delay(&body, &behaviour.entity_delays, &entity_reads);
+            if !wait.is_zero() {
+                tokio::time::sleep(wait).await;
+            }
+            relay(&client, upstream, body, behaviour.lie, &frozen).await
+        }
     });
     axum::serve(listener, app).await.expect("relay serves");
+}
+
+/// The wait for this request from `delays`: the next one in turn when
+/// the request is a single `arkiv_getEntity`, none for anything else.
+fn entity_delay(body: &Bytes, delays: &[Duration], entity_reads: &AtomicUsize) -> Duration {
+    if delays.is_empty() {
+        return Duration::ZERO;
+    }
+    let is_entity_read = serde_json::from_slice::<Value>(body)
+        .is_ok_and(|request| request["method"] == "arkiv_getEntity");
+    if !is_entity_read {
+        return Duration::ZERO;
+    }
+    delays[entity_reads.fetch_add(1, Ordering::Relaxed) % delays.len()]
 }
 
 async fn relay(
@@ -178,6 +231,20 @@ mod tests {
                 {"name": "payload", "type": "bytes", "value": "0xabcd"},
             ],
         }})
+    }
+
+    #[test]
+    fn entity_reads_take_their_waits_in_turn_and_nothing_else_waits() {
+        let delays = [Duration::from_millis(200), Duration::from_millis(50)];
+        let reads = AtomicUsize::new(0);
+        let entity = Bytes::from(r#"{"method":"arkiv_getEntity","params":["0x01"]}"#);
+        let probe = Bytes::from(r#"{"method":"eth_blockNumber","params":[]}"#);
+        assert_eq!(entity_delay(&entity, &delays, &reads), delays[0]);
+        // A probe between two entity reads does not take a turn.
+        assert_eq!(entity_delay(&probe, &delays, &reads), Duration::ZERO);
+        assert_eq!(entity_delay(&entity, &delays, &reads), delays[1]);
+        assert_eq!(entity_delay(&entity, &delays, &reads), delays[0]);
+        assert_eq!(entity_delay(&entity, &[], &reads), Duration::ZERO);
     }
 
     #[test]

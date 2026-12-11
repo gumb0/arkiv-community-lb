@@ -138,7 +138,15 @@ same command runs alone in front of any node:
 
 ```
 rig relay --listen <host:port> --upstream <url> [--lie entity|block|frozen-head]
+          [--delay-ms N] [--entity-delays-ms N[,N...]]
 ```
+
+Two more options are for the relay check. `--delay-ms` holds every
+request that long before it is passed on, which stands in for an
+endpoint that adds a fixed delay to each read. `--entity-delays-ms`
+gives the waits of successive `arkiv_getEntity` requests, in turn and
+then from the start again, for a node that answers some entity reads
+slowly and some fast.
 
 A fresh dev chain holds no entities, and a round samples one. So the
 scenario configures the marketplace, and the LB writes its listing on

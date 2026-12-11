@@ -25,6 +25,7 @@ mod relay;
 mod writer;
 
 use fleet::Fleet;
+use relay::Behaviour;
 use writer::Writer;
 
 /// Dev-node host ports start here: away from the script's own 8645
@@ -115,7 +116,7 @@ async fn all() {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: rig all\n       rig <scenario>   ({})\n       rig load --target <url> [--requests cheap|query] [--query FILTER] [--concurrency N[,N...]] [--duration SECONDS]\n       rig relay --listen <host:port> --upstream <url> [--lie entity|block|frozen-head]",
+        "usage: rig all\n       rig <scenario>   ({})\n       rig load --target <url> [--requests cheap|query] [--query FILTER] [--concurrency N[,N...]] [--duration SECONDS]\n       rig relay --listen <host:port> --upstream <url> [--lie entity|block|frozen-head] [--delay-ms N] [--entity-delays-ms N[,N...]]",
         SCENARIOS.join(" | ")
     );
     std::process::exit(2);
@@ -202,9 +203,14 @@ async fn load_command(mut args: impl Iterator<Item = String>) {
 
 async fn relay_command(mut args: impl Iterator<Item = String>) {
     let (mut listen, mut upstream, mut lie) = (None, None, None);
+    let (mut delay, mut entity_delays) = (Duration::ZERO, Vec::new());
+    let millis =
+        |value: &str| Duration::from_millis(value.trim().parse().unwrap_or_else(|_| usage()));
     while let Some(flag) = args.next() {
         let value = args.next().unwrap_or_else(|| usage());
         match (flag.as_str(), value.as_str()) {
+            ("--delay-ms", _) => delay = millis(&value),
+            ("--entity-delays-ms", _) => entity_delays = value.split(',').map(millis).collect(),
             ("--listen", _) => {
                 listen = Some(
                     value
@@ -229,7 +235,18 @@ async fn relay_command(mut args: impl Iterator<Item = String>) {
         Some(lie) => println!("rig: relay {listen} -> {upstream}, lying: {lie:?}"),
         None => println!("rig: relay {listen} -> {upstream}, honest"),
     }
-    relay::serve(listener, upstream, lie).await;
+    if !delay.is_zero() {
+        println!("rig: every request waits {delay:?}");
+    }
+    if !entity_delays.is_empty() {
+        println!("rig: entity reads wait in turn {entity_delays:?}");
+    }
+    let behaviour = Behaviour {
+        lie,
+        delay,
+        entity_delays,
+    };
+    relay::serve(listener, upstream, behaviour).await;
 }
 
 fn report(stats: &load::Stats, elapsed: Duration) {
@@ -692,8 +709,8 @@ impl Drop for Servers {
 
 /// A relay in front of `upstream` on a free loopback port, among the
 /// scenario's servers; its URL.
-async fn start_relay(servers: &mut Servers, upstream: &str, lie: Option<relay::Lie>) -> String {
-    let (url, task) = bind_relay("127.0.0.1:0", upstream, lie).await;
+async fn start_relay(servers: &mut Servers, upstream: &str, behaviour: Behaviour) -> String {
+    let (url, task) = bind_relay("127.0.0.1:0", upstream, behaviour).await;
     servers.0.push(task);
     url
 }
@@ -709,8 +726,8 @@ struct Relay {
 
 impl Relay {
     /// A relay on a free loopback port in front of `upstream`.
-    async fn start(upstream: &str, lie: Option<relay::Lie>) -> Self {
-        let (url, task) = bind_relay("127.0.0.1:0", upstream, lie).await;
+    async fn start(upstream: &str, behaviour: Behaviour) -> Self {
+        let (url, task) = bind_relay("127.0.0.1:0", upstream, behaviour).await;
         Self {
             url,
             upstream: upstream.to_owned(),
@@ -730,11 +747,11 @@ impl Relay {
         let _ = (&mut self.task).await;
     }
 
-    /// Stopped, and started again at the same address, with `lie`.
-    async fn restart(&mut self, lie: Option<relay::Lie>) {
+    /// Stopped, and started again at the same address, with `behaviour`.
+    async fn restart(&mut self, behaviour: Behaviour) {
         self.stop().await;
         let listen = self.url.trim_start_matches("http://");
-        let (url, task) = bind_relay(listen, &self.upstream, lie).await;
+        let (url, task) = bind_relay(listen, &self.upstream, behaviour).await;
         assert_eq!(url, self.url, "the same address again");
         self.task = task;
     }
@@ -751,14 +768,17 @@ impl Drop for Relay {
 async fn bind_relay(
     listen: &str,
     upstream: &str,
-    lie: Option<relay::Lie>,
+    behaviour: Behaviour,
 ) -> (String, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind(listen)
         .await
         .expect("bind a relay");
     let url = format!("http://{}", listener.local_addr().expect("relay address"));
     let upstream = upstream.parse().expect("the node's url parses");
-    (url, tokio::spawn(relay::serve(listener, upstream, lie)))
+    (
+        url,
+        tokio::spawn(relay::serve(listener, upstream, behaviour)),
+    )
 }
 
 /// The integrity scenarios: three providers serving one dev chain
@@ -778,9 +798,15 @@ async fn liar(lie: relay::Lie, check: &str) {
     let writer = Writer::start(&root, node, WRITER_PORT).await;
     let mut relays = Servers(Vec::new());
     let providers = [
-        ("honest-0", start_relay(&mut relays, node, None).await),
-        ("honest-1", start_relay(&mut relays, node, None).await),
-        ("liar", start_relay(&mut relays, node, Some(lie)).await),
+        (
+            "honest-0",
+            start_relay(&mut relays, node, Behaviour::default()).await,
+        ),
+        (
+            "honest-1",
+            start_relay(&mut relays, node, Behaviour::default()).await,
+        ),
+        ("liar", start_relay(&mut relays, node, lie.into()).await),
     ];
     println!("rig: one dev chain behind 3 relays, one lying: {lie:?}");
 
@@ -1094,10 +1120,16 @@ async fn frozen_head() {
     // The one that will fall behind keeps its address through its
     // restarts, so the provider's URL stays what the config says.
     // Honest first: it is in rotation when it gets stuck.
-    let mut stuck = Relay::start(node, None).await;
+    let mut stuck = Relay::start(node, Behaviour::default()).await;
     let providers = [
-        ("honest-0", start_relay(&mut relays, node, None).await),
-        ("honest-1", start_relay(&mut relays, node, None).await),
+        (
+            "honest-0",
+            start_relay(&mut relays, node, Behaviour::default()).await,
+        ),
+        (
+            "honest-1",
+            start_relay(&mut relays, node, Behaviour::default()).await,
+        ),
         ("stuck", stuck.url.clone()),
     ];
     println!("rig: one dev chain behind 3 relays");
@@ -1120,7 +1152,7 @@ async fn frozen_head() {
 
     // Stuck: the relay replaced by one that keeps answering the head
     // of this moment.
-    stuck.restart(Some(relay::Lie::FrozenHead)).await;
+    stuck.restart(relay::Lie::FrozenHead.into()).await;
     println!("rig: one provider stuck at the head of this moment");
     let frozen = Instant::now();
     wait_nodes(
@@ -1150,7 +1182,7 @@ async fn frozen_head() {
     }
 
     // Caught up: the relay replaced by an honest one again.
-    stuck.restart(None).await;
+    stuck.restart(Behaviour::default()).await;
     let replaced = Instant::now();
     wait_nodes(
         "the provider is readmitted once it catches up",
@@ -1183,12 +1215,18 @@ async fn reference_down() {
     let writer = Writer::start(&root, node, WRITER_PORT).await;
     let mut relays = Servers(Vec::new());
     let providers = [
-        ("honest-0", start_relay(&mut relays, node, None).await),
-        ("honest-1", start_relay(&mut relays, node, None).await),
+        (
+            "honest-0",
+            start_relay(&mut relays, node, Behaviour::default()).await,
+        ),
+        (
+            "honest-1",
+            start_relay(&mut relays, node, Behaviour::default()).await,
+        ),
     ];
     // The reference through a relay of its own, so it can go away
     // while the providers, on the same node, stay.
-    let mut reference = Relay::start(node, None).await;
+    let mut reference = Relay::start(node, Behaviour::default()).await;
     println!("rig: one dev chain behind 2 relays, and a third as the reference");
 
     let config = render_marketplace_config(
@@ -1248,7 +1286,7 @@ async fn reference_down() {
     );
 
     // Back: the next round judges again, at a later height.
-    reference.restart(None).await;
+    reference.restart(Behaviour::default()).await;
     wait_nodes(
         "a round judged again once the reference is back",
         Duration::from_secs(60),

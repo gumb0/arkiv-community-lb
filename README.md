@@ -76,9 +76,11 @@ not operator-chosen.
   stands in front of any node and relays it honestly, or with
   `--lie entity` or `--lie block` alters the entities or the blocks it
   serves, to watch the integrity checks catch a provider, or with
-  `--lie frozen-head` looks stuck behind the chain. Runs locally and
-  as a CI workflow, on demand and weekly. The testing approach across the
-  repository is [docs/TESTING.md](docs/TESTING.md).
+  `--lie frozen-head` looks stuck behind the chain; `--delay-ms` and
+  `--entity-delays-ms` make it answer late, for the relay check. Runs
+  locally and as a CI workflow, on demand and weekly. The testing
+  approach across the repository is
+  [docs/TESTING.md](docs/TESTING.md).
 
 The node-operator side lives in the companion repo,
 [arkiv-community-node](https://github.com/gumb0/arkiv-community-node).

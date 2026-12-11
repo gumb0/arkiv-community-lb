@@ -633,18 +633,24 @@ impl<R: ChainReader> IntegrityChecker<R> {
 /// Logs a provider's failed read and says what it means for the verdict.
 fn read_failure(provider: &Provider, read: &'static str, error: &ReadError) -> ReadFailure {
     tracing::debug!(provider = %provider.id, read, %error, "integrity: a read failed");
+    // The provider wrote these texts, and the evidence is logged at
+    // every round it stays out, so only their start is kept.
+    let start = |text: &str| text.chars().take(EVIDENCE_TEXT).collect::<String>();
     match error {
         ReadError::TooLarge { .. } => ReadFailure::TooLarge,
         ReadError::Rpc { code, message } => {
-            ReadFailure::Unusable(format!("a JSON-RPC error: {code} {message}"))
+            ReadFailure::Unusable(format!("a JSON-RPC error: {code} {}", start(message)))
         }
         ReadError::Status(status) => ReadFailure::Unusable(format!("status {status}")),
         ReadError::Unexpected(shape) => {
-            ReadFailure::Unusable(format!("an unexpected shape: {shape}"))
+            ReadFailure::Unusable(format!("an unexpected shape: {}", start(shape)))
         }
         ReadError::Transport(_) => ReadFailure::Error,
     }
 }
+
+/// How many characters of a provider's own text go into the evidence.
+const EVIDENCE_TEXT: usize = 200;
 
 /// The outcome from what the provider and the reference answered. One
 /// look's verdict, and the two answers that differed when it is a
@@ -769,7 +775,23 @@ fn same_entity(served: &ArkivEntity, reference: &ArkivEntity) -> bool {
 mod tests {
     use super::*;
     use crate::chain::records::ArkivAttribute;
-    use alloy_primitives::B256;
+    use alloy_primitives::{Address, B256};
+
+    #[test]
+    fn a_long_error_text_from_a_provider_is_cut_in_the_evidence() {
+        let provider = Provider::from_marketplace(Address::ZERO, EntityKey::ZERO, 1);
+        let error = ReadError::Rpc {
+            code: -32000,
+            // Two bytes each: a cut by bytes could land inside a
+            // character.
+            message: "é".repeat(10_000),
+        };
+        let ReadFailure::Unusable(answer) = read_failure(&provider, "entity", &error) else {
+            panic!("an error answer is unusable");
+        };
+        assert!(answer.starts_with("a JSON-RPC error: -32000 é"), "{answer}");
+        assert_eq!(answer.matches('é').count(), EVIDENCE_TEXT);
+    }
 
     #[test]
     fn block_evidence_names_only_the_fields_that_differ() {

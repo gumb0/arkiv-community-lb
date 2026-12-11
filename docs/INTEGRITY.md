@@ -217,7 +217,9 @@ which check failed, and the two answers side by side. For the block,
 that is the height, the two block hashes, and every compared field that
 differs, with both values. For the entity, it is the key, the block the
 provider answered at, and the two entities with their attributes in
-full and their payloads as hashes.
+full and their payloads as hashes. For an answer that is not the data,
+it is which read, and what came in its place: the error, the status,
+or why the body could not be read, cut to its first 200 characters.
 
 That event is the evidence. The nodes view on the admin API also shows
 each provider's last verdict and the block height it was judged at, in

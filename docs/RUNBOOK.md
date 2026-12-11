@@ -555,7 +555,8 @@ Symptom, then where to look.
     back, so it recovers by itself once it answers again.
   - `integrity` — a round found it serving data that is not the
     chain's. The `integrity: divergence confirmed` warning holds both
-    answers side by side. It comes back only by passing a later round,
+    answers side by side, or says what the provider answered in
+    place of the data. It comes back only by passing a later round,
     never by its probes; its agreement is not refreshed while it is
     out.
   - `relay` — none of its last timed reads was faster than the

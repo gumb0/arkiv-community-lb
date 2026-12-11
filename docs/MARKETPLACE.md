@@ -137,7 +137,9 @@ probes pass, the provider is in rotation and serves traffic, and with
 the integrity checks configured it is checked at that moment rather
 than at the next round ([INTEGRITY.md](INTEGRITY.md)). A provider
 found serving wrong data is out of rotation seconds later, and its
-record is not extended.
+record is not extended. With the relay check configured it then gets
+a burst of timed reads ([RELAY_CHECK.md](RELAY_CHECK.md)), and one
+that leaves it with a relay verdict is out and not extended either.
 
 ## Staying under agreement
 
@@ -157,8 +159,9 @@ record's expiry to three days from then. Nothing else decides who stays.
   timer is not aligned to the record's first lifetime, and a provider
   that connects near the end of it would expire first. Only a record
   that was never extended, so a tunnel that reconnects after the
-  extend is no write; and only after the integrity check at admission,
-  so a provider found serving wrong data keeps its first lifetime and
+  extend is no write; and only after the integrity check and the
+  burst of timed reads at admission, so a provider found serving
+  wrong data, or given a relay verdict, keeps its first lifetime and
   nothing more.
 - If the LB itself is down, nothing is refreshed, and every record
   survives up to three days. A restart of the LB never costs a provider

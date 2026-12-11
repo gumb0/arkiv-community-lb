@@ -140,14 +140,15 @@ first-class concern, not an add-on.
   the providers that are eligible at that moment, and nothing else
   decides who stays. One extend outside the refresh, on a task of its
   own per admitted tunnel: a provider whose admitted tunnel has just
-  passed its probes, and the integrity check that follows when the
-  checks are configured, gets its record extended at once, since the
+  passed its probes, and the integrity check and the relay check's
+  burst that follow when those are configured, gets its record
+  extended at once, since the
   refresh is not aligned to the record's first lifetime
   (`offer_max_lifetime` from the acceptance, so the record ends at or
   after its offer and one offer is accepted once); only a record
   never extended, told by its life, so a tunnel that reconnects after
-  the extend is no write, and not a provider found serving wrong
-  data. The
+  the extend is no write and gets no burst, and not a provider found
+  serving wrong data or given a relay verdict. The
   tunnel server's admission callback is a route on the admin listener
   that reads the agent's agreements (`docs/TUNNELING.md`). The counts
   reach the chain at the flush, on its own interval. A counter record

@@ -67,6 +67,13 @@ every healthy provider gets a whole window of timed reads in a row,
 minute with the default values. After that the schedule above takes
 over.
 
+A provider from the marketplace gets the same burst when its tunnel
+is first admitted, after its probes and its integrity check have
+passed, and its agreement record is extended only after the burst. A
+provider that leaves the burst with a relay verdict is not extended,
+so its record ends with its first lifetime. A tunnel that reconnects
+later gets no burst: the schedule already reads that provider.
+
 ## What the LB keeps
 
 The answer times of each provider's last `window` timed reads. `/nodes`

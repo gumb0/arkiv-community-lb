@@ -137,8 +137,9 @@ each step leaves a line in `docker compose logs lb`:
    own tunnel log; the reasons are under
   [Troubleshooting](#troubleshooting).
 3. `admission: the probes passed, the agreement record is extended` —
-   the node passed its probes, and the integrity check when
-   `[integrity]` is configured, and is in rotation. From here its
+   the node passed its probes, the integrity check when
+   `[integrity]` is configured, and the burst of timed reads when
+   `[relay_check]` is, and is in rotation. From here its
    agreement is extended at every refresh while it stays eligible.
 
 The operator has the record's first lifetime, `offer_max_lifetime`
@@ -146,8 +147,8 @@ from the acceptance, to get to step 3. If the probes have not passed
 by then, the log says `admission: the probes did not pass before the
 agreement record expired`. The agreement and its offer are both gone
 by then, and the operator posts a new offer. A node found
-serving wrong data at admission is logged as such and its agreement is
-not extended either.
+serving wrong data at admission, or one that gets a relay verdict
+there, is logged as such and its agreement is not extended either.
 
 **A static provider** is a node the LB reaches at its own URL, without
 the tunnel: the tunnel server admits only clients that hold an

@@ -144,6 +144,18 @@ pub async fn start_with<R: ChainReader + 'static, W: ChainWriter + 'static>(
     // One page for both checks: the integrity check reads it, and the
     // relay check takes its keys from it.
     let sample_keys = Arc::new(SampleKeys::default());
+    // One set of timed reads in flight for the relay check, which
+    // fills it, and the Proxy, which looks its requests up in it.
+    let in_flight = Arc::new(InFlight::default());
+    let relay_checker = config.relay_check.as_ref().map(|relay_check| {
+        Arc::new(RelayChecker::new(
+            pool.clone(),
+            client.clone(),
+            sample_keys.clone(),
+            in_flight.clone(),
+            relay_check.clone(),
+        ))
+    });
     let checker = match (&config.integrity, &config.reference) {
         (Some(integrity), Some(url)) => {
             // Its own reader on the reference: a block read is heavier
@@ -177,6 +189,9 @@ pub async fn start_with<R: ChainReader + 'static, W: ChainWriter + 'static>(
             .map_err(StartError::Marketplace)?;
         if let Some(checker) = &checker {
             agent = agent.with_integrity(checker.clone());
+        }
+        if let Some(relay_checker) = &relay_checker {
+            agent = agent.with_relay_check(relay_checker.clone());
         }
         let identity = agent.identity();
         if let Some(configured) = config.health.chain_id
@@ -216,9 +231,6 @@ pub async fn start_with<R: ChainReader + 'static, W: ChainWriter + 'static>(
 
     // One forwarder for both listeners: same client, same caps.
     let forwarder = Forwarder::new(client.clone(), &config.proxy);
-    // One set of timed reads in flight for the relay check, which
-    // fills it, and the Proxy, which looks its requests up in it.
-    let in_flight = Arc::new(InFlight::default());
     let state = Arc::new(proxy::ProxyState {
         pool: pool.clone(),
         forwarder: forwarder.clone(),
@@ -259,14 +271,7 @@ pub async fn start_with<R: ChainReader + 'static, W: ChainWriter + 'static>(
     if let Some(checker) = checker {
         tasks.push(tokio::spawn(checker.run(shutdown.subscribe())));
     }
-    if let Some(relay_check) = &config.relay_check {
-        let relay_checker = Arc::new(RelayChecker::new(
-            pool.clone(),
-            client.clone(),
-            sample_keys,
-            in_flight.clone(),
-            relay_check.clone(),
-        ));
+    if let Some(relay_checker) = relay_checker {
         tasks.push(tokio::spawn(relay_checker.run(shutdown.subscribe())));
     } else {
         tracing::info!("no [relay_check] section: no timed reads");

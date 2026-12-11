@@ -35,6 +35,7 @@ use crate::{
     integrity::IntegrityCheck,
     marketplace::admission::Agreements,
     pool::{Pool, Provider},
+    relay_check::RelayCheck,
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -153,6 +154,9 @@ pub struct Agent<R, W> {
     /// The integrity checker, when the checks are configured: a
     /// newcomer is checked at its admission, before its extend.
     integrity: Option<Arc<dyn IntegrityCheck>>,
+    /// The relay check, when it is configured: a newcomer gets its
+    /// burst of timed reads at its admission, before its extend.
+    relay_check: Option<Arc<dyn RelayCheck>>,
 }
 
 /// How often an admission looks at the entry while it waits for the
@@ -229,6 +233,7 @@ impl<R: ChainReader, W: ChainWriter> Agent<R, W> {
             listing_expires_at: 0,
             agreements: Mutex::new(HashMap::new()),
             integrity: None,
+            relay_check: None,
         };
         // The two reconciles only read and can refuse the start; the
         // listing writes. This order keeps a refused start from writing
@@ -279,6 +284,12 @@ impl<R: ChainReader, W: ChainWriter> Agent<R, W> {
     /// With the integrity checker, for the check at admission.
     pub fn with_integrity(mut self, integrity: Arc<dyn IntegrityCheck>) -> Self {
         self.integrity = Some(integrity);
+        self
+    }
+
+    /// With the relay check, for the burst at admission.
+    pub fn with_relay_check(mut self, relay_check: Arc<dyn RelayCheck>) -> Self {
+        self.relay_check = Some(relay_check);
         self
     }
 
@@ -388,8 +399,8 @@ impl<R: ChainReader, W: ChainWriter> Agent<R, W> {
     }
 
     /// The steps after a provider's tunnel is admitted, in order: its
-    /// probes pass, it is checked for integrity, then its agreement is
-    /// extended.
+    /// probes pass, it is checked for integrity, it gets its burst of
+    /// timed reads, then its agreement is extended.
     async fn admission(self: Arc<Self>, provider: Arc<Provider>, agreement: EntityKey) {
         // The Monitor does the probing; this only waits for its verdict,
         // at most as long as a newly accepted record lives: a node that
@@ -417,6 +428,21 @@ impl<R: ChainReader, W: ChainWriter> Agent<R, W> {
                     provider = %provider.id,
                     agreement = %agreement,
                     "admission: serving wrong data, the agreement record is not extended"
+                );
+                return;
+            }
+        }
+        // A whole window of timed reads, so a relay is judged before
+        // its record is extended and not after an hour of the
+        // schedule. Only a verdict stops the extend: with no page of
+        // keys the burst sends nothing and judges nothing.
+        if let Some(relay_check) = &self.relay_check {
+            relay_check.burst(provider.clone()).await;
+            if provider.has_relay_verdict() {
+                tracing::info!(
+                    provider = %provider.id,
+                    agreement = %agreement,
+                    "admission: a relay verdict, the agreement record is not extended"
                 );
                 return;
             }

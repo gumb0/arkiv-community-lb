@@ -5,6 +5,8 @@
 
 use std::{
     collections::HashMap,
+    future::Future,
+    pin::Pin,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
@@ -138,6 +140,19 @@ pub async fn timed_read(client: &reqwest::Client, claim: Claim) -> Option<Durati
         // Any answer counts by its time: whether it is right is for the
         // integrity check to say.
         ReadError::Rpc { .. } | ReadError::Unexpected(_) | ReadError::TooLarge { .. } => Some(took),
+    }
+}
+
+/// One provider's burst on demand: what the marketplace agent holds to
+/// time a newcomer at its admission.
+pub trait RelayCheck: Send + Sync {
+    /// Boxed for the reason `IntegrityCheck::check` is.
+    fn burst(&self, provider: Arc<Provider>) -> Pin<Box<dyn Future<Output = ()> + Send + '_>>;
+}
+
+impl RelayCheck for RelayChecker {
+    fn burst(&self, provider: Arc<Provider>) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(RelayChecker::burst(self, provider))
     }
 }
 

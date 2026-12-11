@@ -2804,6 +2804,20 @@ struct Checked {
 }
 
 async fn checked() -> Checked {
+    checked_with(None).await
+}
+
+/// The relay check for the tests of the burst at admission: a window
+/// of two reads close together, and a delay a fake node answers well
+/// under.
+const RELAY_CHECK: lb::config::RelayCheck = lb::config::RelayCheck {
+    delay: Duration::from_millis(100),
+    interval: Duration::from_secs(3600),
+    window: 2,
+    admission_interval: Duration::from_millis(10),
+};
+
+async fn checked_with(relay_check: Option<lb::config::RelayCheck>) -> Checked {
     let chain = FakeChain::new(LB, CHAIN_ID);
     chain.advance(200);
     let config = marketplace();
@@ -2812,6 +2826,9 @@ async fn checked() -> Checked {
     chain.finalize();
     node.height.store(chain.head(), Ordering::Relaxed);
     let pool = Arc::new(Pool::new(&[]).expect("pool"));
+    // One page of keys for both checks, as in the service: the
+    // integrity check at admission reads it, and the burst uses it.
+    let keys = Arc::new(lb::sample_keys::SampleKeys::default());
     let checker = Arc::new(IntegrityChecker::new(
         pool.clone(),
         reqwest::Client::new(),
@@ -2822,14 +2839,22 @@ async fn checked() -> Checked {
         },
         Duration::from_millis(500),
         Arc::new(std::sync::atomic::AtomicBool::new(true)),
-        Arc::new(lb::sample_keys::SampleKeys::default()),
+        keys.clone(),
     ));
-    let agent = Arc::new(
-        start(&chain, &config, &pool)
-            .await
-            .expect("starts")
-            .with_integrity(checker),
-    );
+    let mut agent = start(&chain, &config, &pool)
+        .await
+        .expect("starts")
+        .with_integrity(checker);
+    if let Some(relay_check) = relay_check {
+        agent = agent.with_relay_check(Arc::new(lb::relay_check::RelayChecker::new(
+            pool.clone(),
+            reqwest::Client::new(),
+            keys,
+            Arc::default(),
+            relay_check,
+        )));
+    }
+    let agent = Arc::new(agent);
     set_health(&pool, provider(1), true);
     Checked {
         chain,
@@ -2911,6 +2936,76 @@ async fn a_newcomer_serving_wrong_data_is_out_and_not_extended() {
     // slot frees when that ends.
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(fleet.chain.transactions().len(), writes_before);
+}
+
+#[tokio::test]
+async fn a_newcomer_gets_its_burst_of_timed_reads_before_its_record_is_extended() {
+    let fleet = checked_with(Some(RELAY_CHECK)).await;
+    let stored = fleet.agent.agreement(fleet.key).expect("known");
+    let writes_before = fleet.chain.transactions().len();
+    fleet.agent.clone().admitted(&stored);
+    wait_for("the record is extended", || {
+        fleet.chain.transactions().len() > writes_before
+    })
+    .await;
+    let entry = fleet.pool.snapshot()[0].clone();
+    assert!(
+        entry.timed_read_floor_ms().is_some(),
+        "a full window by the time of the extend"
+    );
+    assert!(!entry.has_relay_verdict());
+    assert_eq!(
+        fleet.chain.transactions()[writes_before..],
+        [Transaction::Extend(fleet.key)]
+    );
+
+    // A tunnel that reconnects after the extend gets no second burst.
+    let asked = fleet.node.asked_keys.lock().expect("asked").len();
+    fleet.agent.clone().admitted(&stored);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(fleet.node.asked_keys.lock().expect("asked").len(), asked);
+}
+
+#[tokio::test]
+async fn a_newcomer_as_slow_as_the_delay_is_out_and_not_extended() {
+    let fleet = checked_with(Some(RELAY_CHECK)).await;
+    // Every block and entity read takes longer than the delay, as a
+    // relay's does; the integrity check passes all the same.
+    fleet
+        .node
+        .delay_ms
+        .store(RELAY_CHECK.delay.as_millis() as u64 + 20, Ordering::Relaxed);
+    let stored = fleet.agent.agreement(fleet.key).expect("known");
+    let writes_before = fleet.chain.transactions().len();
+    fleet.agent.clone().admitted(&stored);
+    let entry = fleet.pool.snapshot()[0].clone();
+    wait_for("the relay verdict", || entry.has_relay_verdict()).await;
+    assert!(!entry.is_eligible(), "out of rotation");
+    assert_eq!(
+        entry.last_verdict().map(|(verdict, _)| verdict),
+        Some(Verdict::Match),
+        "its data was right"
+    );
+    // The record keeps its first life: no extend.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(fleet.chain.transactions().len(), writes_before);
+}
+
+#[tokio::test]
+async fn a_burst_with_no_page_of_keys_does_not_cost_the_extend() {
+    let fleet = checked_with(Some(RELAY_CHECK)).await;
+    // The reference's queries fail: no page, so no timed read.
+    fleet.chain.fail_queries("reference down");
+    let stored = fleet.agent.agreement(fleet.key).expect("known");
+    let writes_before = fleet.chain.transactions().len();
+    fleet.agent.clone().admitted(&stored);
+    wait_for("the record is extended", || {
+        fleet.chain.transactions().len() > writes_before
+    })
+    .await;
+    let entry = fleet.pool.snapshot()[0].clone();
+    assert_eq!(entry.timed_read_floor_ms(), None, "not timed");
+    assert!(entry.is_eligible());
 }
 
 #[tokio::test]

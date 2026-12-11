@@ -794,10 +794,11 @@ async fn liar(lie: relay::Lie, check: &str) {
     let fleet = Fleet::start(&root, 1, BASE_PORT);
     let chain_id = fleet.chain_id();
     let node = &fleet.nodes()[0].url;
-    // The marketplace writes the LB's listing at start through the
-    // sidecar: the live entity the integrity round samples, on a chain
-    // that has no other.
     let writer = Writer::start(&root, node, WRITER_PORT).await;
+    // The live entities the integrity round samples: these, and the
+    // LB's listing, which the marketplace writes at start. Written
+    // before the LB starts, since it reads the page of them once.
+    writer.create_entities(10).await;
     let mut relays = Servers(Vec::new());
     let providers = [
         (

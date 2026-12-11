@@ -153,10 +153,11 @@ then from the start again, for a node that answers some entity reads
 slowly and some fast.
 
 A fresh dev chain holds no entities, and a round samples one. So the
-scenario configures the marketplace, and the LB writes its listing on
-start through the writer sidecar, which the rig runs from `writer/`
-with the dev chain's prefunded test key, as `scripts/chain-smoke.sh`
-does. That needs Node and `npm ci` in `writer/`.
+scenario writes ten entities before the LB starts, through the writer
+sidecar, which the rig runs from `writer/` with the dev chain's
+prefunded test key, as `scripts/chain-smoke.sh` does. The scenario
+also configures the marketplace, so the LB adds its listing at start.
+That needs Node and `npm ci` in `writer/`.
 
 ### The offer, accepted: the records between the two codebases
 

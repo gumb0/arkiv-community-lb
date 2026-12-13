@@ -47,13 +47,14 @@ const READY_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Scenario order for `rig all`: quick smokes first, the acceptance
 /// scenario last.
-const SCENARIOS: [&str; 13] = [
+const SCENARIOS: [&str; 14] = [
     "boot",
     "distribution",
     "denylist",
     "forward-to-node",
     "kill-recover",
     "wrong-entity",
+    "error-entity",
     "wrong-block",
     "frozen-head",
     "reference-down",
@@ -98,8 +99,16 @@ async fn scenario(name: &str) {
         "distribution" => distribution().await,
         "forward-to-node" => forward_to_node().await,
         "kill-recover" => kill_recover().await,
-        "wrong-entity" => liar(relay::Lie::Entity, "entity").await,
-        "wrong-block" => liar(relay::Lie::Block, "block").await,
+        "wrong-entity" => liar(relay::Lie::Entity, "entity", "divergence confirmed").await,
+        "error-entity" => {
+            liar(
+                relay::Lie::ErrorEntity,
+                "entity",
+                "the answer was not the data",
+            )
+            .await
+        }
+        "wrong-block" => liar(relay::Lie::Block, "block", "divergence confirmed").await,
         "frozen-head" => frozen_head().await,
         "reference-down" => reference_down().await,
         "relay-to-delayed" => relay_to_delayed().await,
@@ -122,7 +131,7 @@ async fn all() {
 
 fn usage() -> ! {
     eprintln!(
-        "usage: rig all\n       rig <scenario>   ({})\n       rig load --target <url> [--requests cheap|query] [--query FILTER] [--concurrency N[,N...]] [--duration SECONDS]\n       rig relay --listen <host:port> --upstream <url> [--lie entity|block|frozen-head] [--delay-ms N] [--entity-delays-ms N[,N...]]",
+        "usage: rig all\n       rig <scenario>   ({})\n       rig load --target <url> [--requests cheap|query] [--query FILTER] [--concurrency N[,N...]] [--duration SECONDS]\n       rig relay --listen <host:port> --upstream <url> [--lie entity|error-entity|block|frozen-head] [--delay-ms N] [--entity-delays-ms N[,N...]]",
         SCENARIOS.join(" | ")
     );
     std::process::exit(2);
@@ -226,6 +235,7 @@ async fn relay_command(mut args: impl Iterator<Item = String>) {
             }
             ("--upstream", _) => upstream = Some(value.parse().unwrap_or_else(|_| usage())),
             ("--lie", "entity") => lie = Some(relay::Lie::Entity),
+            ("--lie", "error-entity") => lie = Some(relay::Lie::ErrorEntity),
             ("--lie", "block") => lie = Some(relay::Lie::Block),
             ("--lie", "frozen-head") => lie = Some(relay::Lie::FrozenHead),
             _ => usage(),
@@ -789,9 +799,10 @@ async fn bind_relay(
 
 /// The integrity scenarios: three providers serving one dev chain
 /// through relays, one of them telling `lie`. The liar is taken out
-/// with the evidence in the log naming `check` as the read that
-/// differed, the honest two are matched and carry the traffic.
-async fn liar(lie: relay::Lie, check: &str) {
+/// with the evidence in the log, a line with the text `evidence` that
+/// names `check` as the read that differed; the honest two are
+/// matched and carry the traffic.
+async fn liar(lie: relay::Lie, check: &str, evidence: &str) {
     let root = workspace_root();
     // One chain behind every provider: they agree on data, so a
     // difference is one the LB has to explain.
@@ -854,7 +865,7 @@ async fn liar(lie: relay::Lie, check: &str) {
     }
     let log = std::fs::read_to_string(&lb.log).expect("read lb.log");
     assert!(
-        log.lines().any(|line| line.contains("divergence confirmed")
+        log.lines().any(|line| line.contains(evidence)
             && line.contains("provider=liar")
             && line.contains(&format!("check=\"{check}\""))),
         "the evidence event naming the {check} read is in {}",

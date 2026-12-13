@@ -32,6 +32,8 @@ pub enum Lie {
     /// Every block answered to `eth_getBlockByNumber` comes back with
     /// another hash.
     Block,
+    /// Every `arkiv_getEntity` is answered with a JSON-RPC error.
+    ErrorEntity,
     /// `eth_blockNumber` keeps answering the first head the relay saw:
     /// the provider looks stuck behind the chain to the probes, which
     /// is lag, not lying.
@@ -142,6 +144,7 @@ fn altered(request: &Bytes, answer: Bytes, lie: Lie, frozen: &Mutex<Option<Value
     };
     let altered = match lie {
         Lie::Entity => alter_entity(&request, &mut parsed),
+        Lie::ErrorEntity => error_entity(&request, &mut parsed),
         Lie::Block => alter_block(&request, &mut parsed),
         Lie::FrozenHead => freeze_head(&request, &mut parsed, frozen),
     };
@@ -177,6 +180,20 @@ fn alter_entity(request: &Value, answer: &mut Value) -> bool {
         }
     }
     altered
+}
+
+/// Replaces the answer to `arkiv_getEntity` with a JSON-RPC error
+/// under the same id; returns whether it did.
+fn error_entity(request: &Value, answer: &mut Value) -> bool {
+    if request["method"] != "arkiv_getEntity" {
+        return false;
+    }
+    *answer = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": request["id"],
+        "error": { "code": -32000, "message": "entity store unavailable" },
+    });
+    true
 }
 
 /// Changes the hash of the block in the answer to `eth_getBlockByNumber`;
@@ -257,6 +274,23 @@ mod tests {
         assert_eq!(attributes[1]["value"], "0xabcd00");
         assert_eq!(attributes[0]["value"], "rpc.offer", "only the payload");
         assert_eq!(answer["result"]["expiresAt"], "0x10", "only the payload");
+    }
+
+    #[test]
+    fn an_entity_read_gets_an_error_and_nothing_else_does() {
+        let request = json!({"jsonrpc": "2.0", "id": 7, "method": "arkiv_getEntity",
+            "params": ["0x01"]});
+        let mut replaced = answer();
+        assert!(error_entity(&request, &mut replaced));
+        assert_eq!(replaced["id"], 7, "the request's id");
+        assert_eq!(replaced["error"]["code"], -32000);
+        assert!(
+            replaced.get("result").is_none(),
+            "no result beside the error"
+        );
+        let mut other = answer();
+        assert!(!error_entity(&json!({"method": "arkiv_query"}), &mut other));
+        assert_eq!(other, answer());
     }
 
     #[test]

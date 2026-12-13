@@ -100,6 +100,9 @@ The scenarios, each also runnable alone (`cargo run -p rig -- <name>`):
   chain's: it is taken out of rotation with a divergence verdict, the
   evidence event is in the LB's log, the honest providers are matched,
   and the public endpoint serves through them only.
+- `error-entity` — the same with a provider that answers every entity
+  read with an error: an answer that is not the data, to a read the
+  reference answered, is a divergence too.
 - `wrong-block` — the same with a provider serving blocks whose hash
   is not the chain's; the evidence names the block read.
 - `frozen-head` — a provider stuck behind the chain leaves rotation on
@@ -138,17 +141,25 @@ provider with its own URL, the dev node itself is the reference, and a
 difference between two providers is one the LB has to explain.
 
 The relay is `rig relay`, a JSON-RPC relay that passes everything
-through, or lies in one way: `--lie entity` adds a byte to the payload
-attribute of every entity answered to `arkiv_getEntity`, `--lie block` changes the
-hash of every block answered to `eth_getBlockByNumber`, and with either
-nothing else changes, so the probes see an honest node and only the
-integrity round can notice; `--lie frozen-head` keeps answering the
-first head it saw to `eth_blockNumber`, so the probes see a node stuck
-behind the chain. In the scenarios the relays run inside the rig; the
-same command runs alone in front of any node:
+through, or lies in one way:
+
+- `--lie entity` adds a byte to the payload attribute of every entity
+  answered to `arkiv_getEntity`.
+- `--lie error-entity` answers every `arkiv_getEntity` with a JSON-RPC
+  error.
+- `--lie block` changes the hash of every block answered to
+  `eth_getBlockByNumber`.
+- `--lie frozen-head` keeps answering the first head it saw to
+  `eth_blockNumber`, so the probes see a node stuck behind the chain.
+
+With the first three nothing else changes, so the probes see an honest
+node and only the integrity round can notice. In the scenarios the
+relays run inside the rig; the same command runs alone in front of any
+node:
 
 ```
-rig relay --listen <host:port> --upstream <url> [--lie entity|block|frozen-head]
+rig relay --listen <host:port> --upstream <url>
+          [--lie entity|error-entity|block|frozen-head]
           [--delay-ms N] [--entity-delays-ms N[,N...]]
 ```
 

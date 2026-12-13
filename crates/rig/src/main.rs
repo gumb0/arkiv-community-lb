@@ -47,7 +47,7 @@ const READY_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Scenario order for `rig all`: quick smokes first, the acceptance
 /// scenario last.
-const SCENARIOS: [&str; 12] = [
+const SCENARIOS: [&str; 13] = [
     "boot",
     "distribution",
     "denylist",
@@ -59,6 +59,7 @@ const SCENARIOS: [&str; 12] = [
     "reference-down",
     "relay-to-delayed",
     "relay-to-lb",
+    "jittery-honest",
     "offer-accepted",
 ];
 
@@ -103,6 +104,7 @@ async fn scenario(name: &str) {
         "reference-down" => reference_down().await,
         "relay-to-delayed" => relay_to_delayed().await,
         "relay-to-lb" => relay_to_lb().await,
+        "jittery-honest" => jittery_honest().await,
         "offer-accepted" => offer_accepted().await,
         _ => unreachable!("scenario {name} is listed but not dispatched"),
     }
@@ -892,12 +894,13 @@ async fn liar(lie: relay::Lie, check: &str) {
 /// default, and what the stand-in for a delayed endpoint adds.
 const RELAY_DELAY: Duration = Duration::from_millis(150);
 
-/// The checks' sections for the relay scenarios: short intervals, so a
-/// window of timed reads fills in seconds.
-fn relay_check_config() -> String {
+/// The checks' sections for the relay scenarios: integrity rounds
+/// `integrity_interval` apart, and timed reads at short intervals, so
+/// a window of `window` fills in seconds.
+fn relay_check_config(integrity_interval: &str, window: u32) -> String {
     format!(
-        "[integrity]\ninterval = \"5s\"\nconfirm_after = \"2s\"\n\n\
-         [relay_check]\ndelay = \"{}ms\"\ninterval = \"2s\"\nwindow = 3\n\
+        "[integrity]\ninterval = \"{integrity_interval}\"\nconfirm_after = \"2s\"\n\n\
+         [relay_check]\ndelay = \"{}ms\"\ninterval = \"2s\"\nwindow = {window}\n\
          admission_interval = \"500ms\"\n",
         RELAY_DELAY.as_millis()
     )
@@ -946,7 +949,7 @@ async fn relay_to_delayed() {
         &writer.url,
         "",
         "",
-        &relay_check_config(),
+        &relay_check_config("5s", 3),
     );
     let mut lb = Lb::spawn(&root, &config, Some(node));
     wait_ready(&mut lb).await;
@@ -998,7 +1001,7 @@ async fn relay_to_lb() {
         // probe round.
         "chainid_check_interval = \"0s\"\n",
         "",
-        &relay_check_config(),
+        &relay_check_config("5s", 3),
     );
     let mut lb = Lb::spawn(&root, &config, Some(node));
     wait_ready(&mut lb).await;
@@ -1012,6 +1015,95 @@ async fn relay_to_lb() {
         "the event of a held request naming the relay is in {}",
         lb.log.display()
     );
+
+    drop(lb);
+    drop(relays);
+    drop(writer);
+    drop(fleet);
+    println!("rig: ok");
+}
+
+/// An honest node that answers two entity reads in three slower than
+/// the delay gets no relay verdict: one fast read in a window is
+/// enough, and it stays in rotation.
+async fn jittery_honest() {
+    const WINDOW: u32 = 6;
+    let root = workspace_root();
+    let fleet = Fleet::start(&root, 1, BASE_PORT);
+    let chain_id = fleet.chain_id();
+    let node = &fleet.nodes()[0].url;
+    let writer = Writer::start(&root, node, WRITER_PORT).await;
+    // Before the LB starts: it reads the page of live entities once.
+    writer.create_entities(10).await;
+    let mut relays = Servers(Vec::new());
+    let slow = RELAY_DELAY + Duration::from_millis(50);
+    let jittery = Behaviour {
+        entity_delays: vec![slow, slow, Duration::ZERO],
+        ..Behaviour::default()
+    };
+    let providers = [
+        (
+            "honest-0",
+            start_relay(&mut relays, node, Behaviour::default()).await,
+        ),
+        (
+            "honest-1",
+            start_relay(&mut relays, node, Behaviour::default()).await,
+        ),
+        ("jittery", start_relay(&mut relays, node, jittery).await),
+    ];
+    println!("rig: 3 honest providers, one answering two entity reads in three after {slow:?}");
+
+    let config = render_marketplace_config(
+        &root,
+        &providers,
+        chain_id,
+        &writer.url,
+        "",
+        "",
+        // One integrity round, at start. The waits go by the count of
+        // entity reads, so with no later round the timed reads take
+        // the turns alone, and every window of six holds two fast ones.
+        &relay_check_config("1h", WINDOW),
+    );
+    let mut lb = Lb::spawn(&root, &config, Some(node));
+    wait_ready(&mut lb).await;
+
+    wait_nodes(
+        "a full window at the jittery provider",
+        Duration::from_secs(90),
+        |nodes| !provider(nodes, "jittery")["timed_read_floor_ms"].is_null(),
+    )
+    .await;
+    // A verdict is set by the read that fills the window, and every
+    // later window is this one shifted, so this look is the whole test.
+    let nodes = fetch_nodes().await;
+    let jittery = provider(&nodes, "jittery");
+    assert_eq!(jittery["eligible"], true, "{jittery}");
+    let floor = jittery["timed_read_floor_ms"].as_u64().expect("a floor");
+    assert!(floor < RELAY_DELAY.as_millis() as u64, "{jittery}");
+    let log = std::fs::read_to_string(&lb.log).expect("read lb.log");
+    assert!(
+        !log.contains("no timed read of a whole window was faster than the delay"),
+        "no relay verdict in {}",
+        lb.log.display()
+    );
+
+    let served_before = jittery["served_total"].as_u64().expect("a count");
+    let stats = load::run(
+        &format!("http://{LB_PUBLIC}"),
+        load::Requests::Cheap,
+        4,
+        Duration::from_secs(3),
+        None,
+        Arc::new(AtomicBool::new(false)),
+    )
+    .await;
+    assert_eq!(stats.failed, 0, "no client request failed");
+    let nodes = fetch_nodes().await;
+    let jittery = provider(&nodes, "jittery");
+    let served = jittery["served_total"].as_u64().expect("a count");
+    assert!(served > served_before, "in rotation: {jittery}");
 
     drop(lb);
     drop(relays);

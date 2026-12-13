@@ -116,6 +116,9 @@ The scenarios, each also runnable alone (`cargo run -p rig -- <name>`):
   on to the LB's own public endpoint: the public listener holds the
   requests that name its timed reads, which the log shows, and it
   gets the relay verdict.
+- `jittery-honest` — an honest provider answers two entity reads in
+  three slower than the delay: one fast read in a window is enough,
+  so it gets no relay verdict and stays in rotation.
 - `offer-accepted` — the provider tooling from `arkiv-community-node`
   posts an offer; the LB parses it and accepts it; the tooling's
   `status` parses the agreement and the counter record the LB wrote,

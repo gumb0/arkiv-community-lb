@@ -171,8 +171,9 @@ anything that forwards to it, as a static provider with
 ## Day to day
 
 - Logs: `docker compose logs -f lb` (rotation is capped in the compose
-  file). Default level is info. For debug detail — per-attempt and
-  per-probe lines — set `RUST_LOG=info,lb=debug` in `.env` and apply
+  file). Default level is info. For debug detail — a line per
+  attempt, per probe, and per timed read with its time — set
+  `RUST_LOG=info,lb=debug` in `.env` and apply
   it with `docker compose up -d`; set it back the same way. A
   container that is recreated loses its log: `docker compose up -d`
   after a change to `.env`, `compose.yaml` or the image, and every

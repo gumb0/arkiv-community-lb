@@ -126,21 +126,38 @@ pub async fn timed_read(client: &reqwest::Client, claim: Claim) -> Option<Durati
     let started = Instant::now();
     let result = reader.entity(claim.key).await;
     let took = started.elapsed();
-    let error = match result {
-        Ok(_) => return Some(took),
-        Err(error) => error,
+    let time = match result {
+        Ok(_) => Some(took),
+        Err(error) => {
+            tracing::debug!(
+                provider = %claim.provider.id,
+                %error,
+                "relay check: a timed read failed"
+            );
+            match error {
+                // An answer that would come later still is a slow
+                // answer, so a provider cannot stay unjudged by never
+                // answering in time.
+                ReadError::Transport(error) if error.is_timeout() => Some(TIMED_READ_TIMEOUT),
+                // Nothing answered, or the tunnel did in place of the
+                // node.
+                ReadError::Transport(_) | ReadError::Status(_) => None,
+                // Any answer counts by its time: whether it is right is
+                // for the integrity check to say.
+                ReadError::Rpc { .. } | ReadError::Unexpected(_) | ReadError::TooLarge { .. } => {
+                    Some(took)
+                }
+            }
+        }
     };
-    tracing::debug!(provider = %claim.provider.id, %error, "relay check: a timed read failed");
-    match error {
-        // An answer that would come later still is a slow answer, so a
-        // provider cannot stay unjudged by never answering in time.
-        ReadError::Transport(error) if error.is_timeout() => Some(TIMED_READ_TIMEOUT),
-        // Nothing answered, or the tunnel did in place of the node.
-        ReadError::Transport(_) | ReadError::Status(_) => None,
-        // Any answer counts by its time: whether it is right is for the
-        // integrity check to say.
-        ReadError::Rpc { .. } | ReadError::Unexpected(_) | ReadError::TooLarge { .. } => Some(took),
+    if let Some(time) = time {
+        tracing::debug!(
+            provider = %claim.provider.id,
+            time_ms = time.as_millis() as u64,
+            "relay check: a timed read is counted"
+        );
     }
+    time
 }
 
 /// One provider's burst on demand: what the marketplace agent holds to

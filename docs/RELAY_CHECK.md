@@ -11,18 +11,20 @@ measured.
 
 ## Why it exists
 
-Providers are paid per request, and a request is cheapest to serve by
-not serving it: a provider can pass every request on to the official
-Arkiv RPC endpoint and return what comes back. Its answers are right, so
-the integrity check passes, and it answers, so health passes. But it
-adds nothing to the network: the endpoint it leans on is the one the
-community endpoint is meant to stand beside.
+Providers are paid per request, and the cheapest way to serve a
+request is to pass it on: a provider can send every request to the
+official Arkiv RPC endpoint and return what comes back. Its answers are
+right, so the integrity check passes, and it answers, so health passes.
+But it adds nothing to the network. It runs no node, so it can serve
+only what the official endpoint serves, and it is down when that
+endpoint is down. The community endpoint is there to serve reads
+when the official endpoint does not.
 
-What gives a relay away is time. A node answers from its own state. A
-relay's answer waits on the endpoint it forwards to. Once the official
-endpoint holds every anonymous read for a fixed delay, a relay's
-answers are never faster than that delay. Until it does, the check
-measures and cannot tell such a relay from a node.
+A relay is found by its answer times. A node answers from its own
+state. A relay's answer waits on the endpoint it forwards to. Once the
+official endpoint holds every anonymous read for a fixed delay, a
+relay's answers are never faster than that delay. Until it does, the
+check measures and cannot tell such a relay from a node.
 
 ## What is measured
 
@@ -41,10 +43,13 @@ The LB measures the time until the whole answer has arrived.
 - **What the request looks like.** The request a client's SDK sends, in
   the same shape, with no header that marks it. A provider should not be
   able to answer timed reads one way and client traffic another.
-- **What counts.** Any answer counts by its time, whatever it says:
-  whether it is right is for the integrity check. No answer within two
-  seconds counts as two seconds. A provider that did not answer at all,
-  or whose tunnel answered in its place, gives no time.
+- **What counts.** Three cases:
+  - An answer counts by its time, whatever it says: whether it is
+    right is for the integrity check.
+  - A read that runs into its two-second timeout counts as two
+    seconds, a slow answer like any other.
+  - A connection that fails, or a status that is not the node's
+    answer (the tunnel answered in its place), gives no time.
 
 A timed read is not counted as a served request and does not touch the
 provider's health.
@@ -56,16 +61,17 @@ the wait before the next one is `interval` times a random factor
 between 0.5 and 1.5, so with the default of 10 minutes it is 5 to 15
 minutes. A provider cannot tell when its next timed read comes. One
 that is unhealthy when its timed read is due gets it as soon as it is
-healthy again, so failing the probes now and then avoids no timed read.
+healthy again, so a provider cannot skip a timed read by failing its
+probes.
 
 The first timed read waits for the page of entities, which the integrity
 check reads in its first round after a start.
 
-A start forgets what was measured before it. So once the page is there,
-every healthy provider gets a whole window of timed reads in a row,
-`admission_interval` apart, and its window is full within about half a
-minute with the default values. After that the schedule above takes
-over.
+The answer times are kept in memory, so after a start there are none.
+So once the page is there, every healthy provider gets a whole window
+of timed reads in a row, `admission_interval` apart, and its window is
+full within about half a minute with the default values. After that
+the schedule above takes over.
 
 A provider from the marketplace gets the same burst when its tunnel
 is first admitted, after its probes and its integrity check have
@@ -90,7 +96,8 @@ relay never answers faster than the endpoint behind it.
 read. A provider gets a **relay verdict** when its window is full and
 no time in it is under `delay`: with the default values, six timed
 reads in a row that each took 150 ms or more. One slow answer, or
-five, is no verdict.
+five, is no verdict. The verdict is logged once, as a warning with the
+window's times, the delay and the provider's last probe time.
 
 A provider with a relay verdict is out of rotation: it gets no client
 requests, and its agreement record is not refreshed. `/nodes` shows
@@ -101,9 +108,8 @@ The timed reads go on while the provider is out, and one answer under
 cannot give that answer, and a node that was slow for a while gives it
 at its next timed read. The probes never lift the verdict.
 
-A timed read that ran into its two-second timeout is a slow answer
-like any other. A provider that stops answering is usually taken out
-by its health first, and then gets no timed reads.
+A provider that stops answering is usually taken out by its health
+first, and then gets no timed reads.
 
 ## A relay to the LB itself
 
@@ -119,8 +125,11 @@ The held request is no proof against the provider whose timed read it
 names, since anyone can send that key, so it changes nothing by itself
 and is only logged.
 
-What the check does not catch is in
-[LIMITATIONS.md](LIMITATIONS.md#relay-check).
+## What it does not catch
+
+The known ways past the check are listed in
+[LIMITATIONS.md](LIMITATIONS.md#relay-check), with the one case where
+an honest node gets the verdict.
 
 ## Configuration
 

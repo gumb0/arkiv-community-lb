@@ -114,6 +114,11 @@ relay that passes each request on. What it does not cover:
 - **A node far from the LB shows as a relay.** A node whose round trip
   to the LB is as long as the delay never answers under it, gets the
   relay verdict, and cannot serve this LB.
+- **A relay to an endpoint without the delay is not found.** The
+  check rests on every other public endpoint of the network adding
+  the delay. A provider that passes its requests on to one that does
+  not, another deployment of this LB included, answers as fast as a
+  node.
 - **A relay that answers some reads by itself is not found.** The
   check measures time and does not read the answer. One fast answer
   in a window is enough, and it can be anything: an error, or an

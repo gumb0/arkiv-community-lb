@@ -12,6 +12,32 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
 
 ### Added
 
+- **The relay check** ([docs/RELAY_CHECK.md](docs/RELAY_CHECK.md)):
+  the LB finds a provider that runs no node and passes its requests
+  on to a public endpoint, by time. A `[relay_check]` section in the
+  config turns it on, and it needs `[integrity]`; a config without
+  the section runs as before.
+  - Each healthy provider gets timed reads of one entity on a
+    schedule it cannot predict. A provider with no answer faster
+    than `delay` in a whole window gets a relay verdict and leaves
+    rotation; one faster answer brings it back.
+  - `delay` is the delay the official endpoint adds to a read. A
+    relay to that endpoint is found only once the endpoint adds it.
+  - The public listener holds a request that names a timed read in
+    flight for `delay`, so a provider that passes requests on to
+    this LB gets the same verdict.
+  - A provider from the marketplace gets a window of timed reads when
+    its tunnel is first admitted, and its agreement record is
+    extended only if no relay verdict comes of it.
+  - `/nodes` has `relay` as an `ineligibility_reason`, and two fields
+    per provider: `timed_read_floor_ms` and
+    `last_timed_read_secs_ago`.
+  - What the check does not catch is in
+    [docs/LIMITATIONS.md](docs/LIMITATIONS.md#relay-check).
+- The rig: `rig relay` can answer late (`--delay-ms`,
+  `--entity-delays-ms`) and answer entity reads with an error
+  (`--lie error-entity`), and four scenarios use it: `relay-to-delayed`,
+  `relay-to-lb`, `jittery-honest` and `error-entity`.
 - `npm run receipts` in `settle/` writes the receipts for a transfer
   that landed without them, after a run that printed `PAID BUT NOT
   RECEIPTED` or `MAY HAVE PAID`. It checks the transfer on the payout
@@ -35,6 +61,11 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
   not a success, or a body that is not a block or an entity. Before,
   it was unknown, so a provider answering these reads that way was
   never judged. A timeout or a failed connection stays unknown.
+- Each look of an integrity round asks only the providers that are
+  healthy at that moment. A provider that turns unhealthy between
+  the two looks is no longer asked again, so its failing node cannot
+  get it a divergence. What the first look found is then forgotten
+  until a later round sees it twice, the open issue #46.
 
 ### Fixed
 

@@ -13,6 +13,10 @@ those notes: the *reference* is the official Arkiv RPC endpoint the LB
 is configured with; an *integrity round* is one pass of the integrity
 checks over the providers.
 
+This note was written before the relay check existed. What it says of
+a provider that runs no node is the analysis of that time; what the LB
+does about one now is in [RELAY_CHECK.md](RELAY_CHECK.md).
+
 ## The adversary
 
 A provider is anyone with an Arkiv key, a node, and a tunnel. Nobody
@@ -226,6 +230,9 @@ operator of the LB decides whose offers are accepted, which is the
 right tool while the network is small and the providers are known.
 
 ## The proxying provider
+
+This section was written before the relay check existed; what the LB
+does now is in [RELAY_CHECK.md](RELAY_CHECK.md).
 
 A provider can run no node at all and relay every request to one that
 exists. Three cases, from the easiest to catch to the impossible:

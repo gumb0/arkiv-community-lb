@@ -93,14 +93,21 @@ deployment, not to a later one.
      LB's on-chain identity: the address it derives to is what the
      provider tooling ships, so a new key is a new LB. Fund it before
      the first start: the first thing the LB does is write its listing.
-   - `cp config.example.toml config.toml` — set `health.chain_id` to
-     the network's chain id (a wrong value quarantines every
-     provider). Under `[marketplace]`, set `wei_per_call` (the price)
-     and `tunnel_server` (this box's public address and the frps
-     port); the section's other values are defaults. Delete the whole
-     section for an LB on static providers alone. The `[integrity]`
-     section runs the integrity checks; delete it to judge providers
-     by their probes alone.
+   - `cp config.example.toml config.toml`, then by section:
+     - `[health]`: set `chain_id` to the network's chain id (a wrong
+       value quarantines every provider).
+     - `[marketplace]`: set `wei_per_call` (the price) and
+       `tunnel_server` (this box's public address and the frps port);
+       the section's other values are defaults. Delete the whole
+       section for an LB on static providers alone.
+     - `[integrity]` runs the integrity checks; delete it to judge
+       providers by their probes alone.
+     - `[relay_check]` runs the relay check
+       ([RELAY_CHECK.md](RELAY_CHECK.md)) and needs `[integrity]`.
+       Keep its `delay` equal to the delay the official endpoint adds
+       to a read, and change it when that delay changes. Until the
+       official endpoint adds its delay, the check finds only a
+       provider that passes requests on to this LB.
 4. `docker compose up -d --build` — the first build downloads the base
    images and compiles for a few minutes.
 5. Install the systemd unit that stops the stack in order when the host
@@ -174,8 +181,9 @@ anything that forwards to it, as a static provider with
   so forward it — `ssh -L 9545:127.0.0.1:9545 <box>` — and use it at
   `http://127.0.0.1:9545` locally:
   - `/nodes` shows each provider's eligibility and the reason when it
-    is out, its counts, and its last integrity verdict with the height
-    it was given at.
+    is out, its counts, its last integrity verdict with the height
+    it was given at, and the fastest of its last timed reads
+    (`timed_read_floor_ms`), which the relay check judges by.
   - A JSON-RPC request POSTed to `/node/{id}` is forwarded to that one
     provider, eligibility ignored.
   - `/stats` serves each provider's counts per hour for the last 31
@@ -567,6 +575,9 @@ Symptom, then where to look.
     the times. It comes back at its first timed read under the delay,
     never by its probes; its agreement is not refreshed while it is
     out ([RELAY_CHECK.md](RELAY_CHECK.md#the-verdict-and-the-way-back)).
+    A node whose round trip to the LB is as long as the delay gets
+    the same verdict and cannot serve this LB
+    ([LIMITATIONS.md](LIMITATIONS.md#relay-check)).
 - **A tunnel client is refused.** The operator's tunnel log has the
   reason the LB gave:
   - `no agreement 0x…` — the agreement has expired or was deleted.

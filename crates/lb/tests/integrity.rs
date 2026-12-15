@@ -20,7 +20,7 @@ use lb::{
         writer::{Delete, Expiry, Patch},
     },
     config,
-    integrity::{IntegrityChecker, Verdict},
+    integrity::{IntegrityCheck, IntegrityChecker, Verdict},
     pool::{HealthSignal, Pool, Provider},
     sample_keys::SampleKeys,
 };
@@ -1105,4 +1105,22 @@ async fn a_page_read_that_fails_keeps_the_page_and_is_tried_again() {
     fleet.chain.heal();
     checker.round().await;
     assert_eq!(fleet.chain.page_reads(), 2, "tried again at once");
+}
+
+#[tokio::test]
+async fn checks_that_start_together_read_the_page_once() {
+    let fleet = fleet(3).await;
+    // Slow enough that every check asks for the page before the first
+    // read of it is answered.
+    fleet.chain.slow_queries(Duration::from_millis(100));
+    let providers = fleet.pool.snapshot();
+    let check = |n: usize| IntegrityCheck::check(&*fleet.checker, providers[n].clone());
+    tokio::join!(check(0), check(1), check(2));
+    assert_eq!(fleet.chain.page_reads(), 1);
+    for provider in providers.iter() {
+        assert_eq!(
+            provider.last_verdict().map(|(verdict, _)| verdict),
+            Some(Verdict::Match)
+        );
+    }
 }

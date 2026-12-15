@@ -5,7 +5,10 @@
 //! at once, keys and transaction hashes are counters, and a query is
 //! evaluated from its typed conditions.
 
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use alloy_primitives::{B256, U256};
 use lb::chain::{
@@ -56,6 +59,8 @@ struct State {
     entity_reads_at: Vec<u64>,
     /// The queries not by key, the page of keys a round pays for.
     page_reads: u64,
+    /// How long a query takes to answer.
+    query_wait: Duration,
 }
 
 /// A stored entity, as a test sees it.
@@ -117,6 +122,7 @@ impl FakeChain {
             operation_limit: usize::MAX,
             entity_reads_at: Vec::new(),
             page_reads: 0,
+            query_wait: Duration::ZERO,
         })))
     }
 
@@ -214,6 +220,12 @@ impl FakeChain {
     /// and the blocks still answer, until `heal`.
     pub fn fail_queries(&self, message: &str) {
         self.state().queries_down = Some(message.to_owned());
+    }
+
+    /// Every query takes this long to answer, so queries sent together
+    /// are in flight together.
+    pub fn slow_queries(&self, wait: Duration) {
+        self.state().query_wait = wait;
     }
 
     /// The next write lands, but its answer is a 504: the write is
@@ -416,6 +428,8 @@ impl ChainReader for FakeChain {
     }
 
     async fn query(&self, query: &Query) -> Result<Page, ReadError> {
+        let wait = self.state().query_wait;
+        tokio::time::sleep(wait).await;
         let mut state = self.state();
         state.reference()?;
         if let Some(message) = &state.queries_down {

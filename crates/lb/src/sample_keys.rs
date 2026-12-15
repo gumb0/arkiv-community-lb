@@ -36,9 +36,13 @@ struct Page {
 }
 
 /// The page of live entities read from the reference, and when it was
-/// read. The mutex is never held across a read of the reference.
+/// read.
 pub struct SampleKeys {
+    /// Never held across a read of the reference.
     page: Mutex<Page>,
+    /// Held for a whole load, the read of the reference included, so
+    /// checks that start together read the page once.
+    loading: tokio::sync::Mutex<()>,
     /// How long a page is kept before it is read again: a day, unless
     /// a test shortens it.
     interval: Duration,
@@ -56,6 +60,7 @@ impl SampleKeys {
     pub fn new(interval: Duration) -> Self {
         Self {
             page: Mutex::new(Page::default()),
+            loading: tokio::sync::Mutex::new(()),
             interval,
         }
     }
@@ -76,6 +81,8 @@ impl SampleKeys {
     /// that fails keeps the page as it was and is tried again at the
     /// next call.
     pub async fn load_if_due(&self, reader: &impl ChainReader, height: u64, until: u64) {
+        // A caller that waited here finds the page read and not due.
+        let _loading = self.loading.lock().await;
         let due = {
             let page = self.page();
             // A page of short-lived entities has none left long before

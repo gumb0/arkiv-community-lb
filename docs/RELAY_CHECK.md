@@ -65,7 +65,7 @@ healthy again, so a provider cannot skip a timed read by failing its
 probes.
 
 The first timed read waits for the page of entities, which the integrity
-check reads in its first round after a start.
+check reads the first time it checks a provider after a start.
 
 The answer times are kept in memory, so after a start there are none.
 So once the page is there, every healthy provider gets a whole window
@@ -77,7 +77,12 @@ A provider from the marketplace gets the same burst when its tunnel
 is first admitted, after its probes and its integrity check have
 passed, and its agreement record is extended only after the burst. A
 provider that leaves the burst with a relay verdict is not extended,
-so its record ends with its first lifetime. A tunnel that reconnects
+so its record ends with its first lifetime.
+
+The first admitted tunnel of an agreement after a start of the LB
+gets the burst too. After a restart of the whole stack the tunnels
+come back after the LB has started, and this way each provider's
+window is full soon after its tunnel is up. A tunnel that reconnects
 later gets no burst: the schedule already reads that provider.
 
 ## What the LB keeps

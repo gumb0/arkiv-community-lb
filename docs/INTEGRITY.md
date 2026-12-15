@@ -204,6 +204,11 @@ checked the moment it is first admitted, not at the next round, so a
 new provider serving wrong data is out within the time one check and
 its confirming second look take.
 
+A restart of the whole stack restarts the tunnel server too, and no
+tunneled provider is reachable when that first round runs. So each
+agreement's provider is also checked at its first admitted tunnel
+after a start, as a new provider is.
+
 Being out of rotation changes nothing about the tunnel. The provider
 keeps answering the LB's checks and the operator's direct requests. Its
 agreement is no longer refreshed while it is out, as for any provider

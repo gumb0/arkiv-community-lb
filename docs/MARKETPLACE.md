@@ -141,6 +141,12 @@ record is not extended. With the relay check configured it then gets
 a burst of timed reads ([RELAY_CHECK.md](RELAY_CHECK.md)), and one
 that leaves it with a relay verdict is out and not extended either.
 
+After a start of the LB, the first admitted tunnel of every agreement
+gets the same two checks, with no extend for a record that was
+extended before. A restart of the whole stack restarts the tunnel
+server, so the providers are not reachable when the LB's checks first
+run, and this is when they are checked.
+
 ## Staying under agreement
 
 One rule keeps agreements alive: **every hour, the LB refreshes the

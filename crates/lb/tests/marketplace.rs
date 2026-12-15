@@ -2818,11 +2818,19 @@ const RELAY_CHECK: lb::config::RelayCheck = lb::config::RelayCheck {
 };
 
 async fn checked_with(relay_check: Option<lb::config::RelayCheck>) -> Checked {
+    // Shorter than `agreement_life`: a record never extended.
+    checked_seeded(relay_check, 7200).await
+}
+
+/// An LB that starts over one agreement whose record lives `life`
+/// seconds, its node healthy, with the integrity check and, if given,
+/// the relay check.
+async fn checked_seeded(relay_check: Option<lb::config::RelayCheck>, life: u64) -> Checked {
     let chain = FakeChain::new(LB, CHAIN_ID);
     chain.advance(200);
     let config = marketplace();
     let (addr, node) = rpc_provider_on(&chain).await;
-    let key = seed_agreement(&chain, provider(1), addr.port(), 7200);
+    let key = seed_agreement(&chain, provider(1), addr.port(), life);
     chain.finalize();
     node.height.store(chain.head(), Ordering::Relaxed);
     let pool = Arc::new(Pool::new(&[]).expect("pool"));
@@ -2964,6 +2972,52 @@ async fn a_newcomer_gets_its_burst_of_timed_reads_before_its_record_is_extended(
     fleet.agent.clone().admitted(&stored);
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(fleet.node.asked_keys.lock().expect("asked").len(), asked);
+}
+
+/// The life of a record that was extended before the LB started.
+fn extended_life() -> u64 {
+    marketplace().agreement_life.as_secs()
+}
+
+#[tokio::test]
+async fn a_record_extended_before_the_start_is_checked_at_its_first_tunnel() {
+    let fleet = checked_seeded(Some(RELAY_CHECK), extended_life()).await;
+    let stored = fleet.agent.agreement(fleet.key).expect("known");
+    let writes_before = fleet.chain.transactions().len();
+    fleet.agent.clone().admitted(&stored);
+    let entry = fleet.pool.snapshot()[0].clone();
+    wait_for("the integrity check and the burst", || {
+        entry.last_verdict().map(|(verdict, _)| verdict) == Some(Verdict::Match)
+            && entry.timed_read_floor_ms().is_some()
+    })
+    .await;
+
+    // A second tunnel of the same agreement starts nothing.
+    let blocks = fleet.node.blocks.load(Ordering::Relaxed);
+    let asked = fleet.node.asked_keys.lock().expect("asked").len();
+    fleet.agent.clone().admitted(&stored);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(fleet.node.blocks.load(Ordering::Relaxed), blocks);
+    assert_eq!(fleet.node.asked_keys.lock().expect("asked").len(), asked);
+    assert_eq!(
+        fleet.chain.transactions().len(),
+        writes_before,
+        "an extended record is not extended at admission"
+    );
+}
+
+#[tokio::test]
+async fn a_liar_extended_before_the_start_is_out_at_its_first_tunnel() {
+    let fleet = checked_seeded(None, extended_life()).await;
+    fleet.node.lie_entity.store(true, Ordering::Relaxed);
+    let stored = fleet.agent.agreement(fleet.key).expect("known");
+    fleet.agent.clone().admitted(&stored);
+    let entry = fleet.pool.snapshot()[0].clone();
+    wait_for("the divergence is confirmed", || {
+        entry.last_verdict().map(|(verdict, _)| verdict) == Some(Verdict::Divergence)
+    })
+    .await;
+    assert!(!entry.is_eligible(), "out of rotation, with no round");
 }
 
 #[tokio::test]

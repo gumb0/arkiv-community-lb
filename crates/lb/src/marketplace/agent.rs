@@ -86,8 +86,9 @@ struct Live {
     provider: Arc<Provider>,
     counter: Option<OpenCounter>,
     /// The task waiting for this provider's probes after its tunnel
-    /// was admitted, while one runs: a tunnel that reconnects before
-    /// the probes pass starts no second one.
+    /// was admitted: while it runs, a tunnel that reconnects starts no
+    /// second one. Kept after it ends, so `None` says no tunnel of
+    /// this agreement was admitted since the LB started.
     admission_task: Option<tokio::task::AbortHandle>,
 }
 
@@ -173,9 +174,7 @@ impl<R: ChainReader + 'static, W: ChainWriter + 'static> Agreements for Agent<R,
             return;
         };
         // A reconnect is a probe due at once, as the first admission
-        // was; the steps that follow are for a record that was never
-        // extended, so a tunnel that reconnects after the extend
-        // starts nothing and cannot make the LB write.
+        // was.
         provider.schedule_probe_now();
         let mut known = self
             .agreements
@@ -184,16 +183,23 @@ impl<R: ChainReader + 'static, W: ChainWriter + 'static> Agreements for Agent<R,
         let Some(live) = known.get_mut(&agreement.key) else {
             return;
         };
-        if was_extended(live, self.config.agreement_life)
-            || live
-                .admission_task
-                .as_ref()
-                .is_some_and(|task| !task.is_finished())
-        {
+        let extended = was_extended(live, self.config.agreement_life);
+        let first_tunnel = live.admission_task.is_none();
+        let running = live
+            .admission_task
+            .as_ref()
+            .is_some_and(|task| !task.is_finished());
+        if running {
             return;
         }
-        let task = tokio::spawn(self.clone().admission(provider, agreement.key));
-        live.admission_task = Some(task.abort_handle());
+        // Not extended: a new agreement, whose provider has not passed
+        // its admission yet. First tunnel: the provider connects for
+        // the first time in this run of the LB, so it was not checked
+        // since the start. Any other reconnect starts nothing.
+        if !extended || first_tunnel {
+            let task = tokio::spawn(self.clone().admission(provider, agreement.key, !extended));
+            live.admission_task = Some(task.abort_handle());
+        }
     }
 }
 
@@ -400,19 +406,27 @@ impl<R: ChainReader, W: ChainWriter> Agent<R, W> {
 
     /// The steps after a provider's tunnel is admitted, in order: its
     /// probes pass, it is checked for integrity, it gets its burst of
-    /// timed reads, then its agreement is extended.
-    async fn admission(self: Arc<Self>, provider: Arc<Provider>, agreement: EntityKey) {
+    /// timed reads, then its agreement is extended if `extend` says
+    /// so.
+    async fn admission(
+        self: Arc<Self>,
+        provider: Arc<Provider>,
+        agreement: EntityKey,
+        extend: bool,
+    ) {
         // The Monitor does the probing; this only waits for its verdict,
         // at most as long as a newly accepted record lives: a node that
         // never answers is left to expire with its record.
         let deadline = std::time::Instant::now() + self.config.offer_max_lifetime;
         while !provider.is_healthy() {
             if std::time::Instant::now() >= deadline {
-                tracing::info!(
-                    provider = %provider.id,
-                    agreement = %agreement,
+                // An extended record lives longer than this wait.
+                let message = if extend {
                     "admission: the probes did not pass before the agreement record expired"
-                );
+                } else {
+                    "admission: the probes did not pass, the provider is not checked at admission"
+                };
+                tracing::info!(provider = %provider.id, agreement = %agreement, "{message}");
                 return;
             }
             tokio::time::sleep(ADMISSION_POLL).await;
@@ -446,6 +460,14 @@ impl<R: ChainReader, W: ChainWriter> Agent<R, W> {
                 );
                 return;
             }
+        }
+        if !extend {
+            tracing::info!(
+                provider = %provider.id,
+                agreement = %agreement,
+                "admission: the probes passed, the agreement record was already extended"
+            );
+            return;
         }
         tracing::info!(
             provider = %provider.id,

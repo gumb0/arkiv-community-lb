@@ -69,6 +69,13 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
 
 ### Fixed
 
+- After a restart of the whole stack, tunneled providers are checked
+  when their tunnels come back. The tunnel server restarts with the
+  LB, so no provider was reachable at the first integrity round, and
+  the next one was a whole `interval` later; the relay check waited
+  for it too. Now the first admitted tunnel of each agreement after
+  a start gets the integrity check and the burst of timed reads
+  (#83).
 - The LB image's runtime base moves to a `debian:trixie-slim` with
   apt 3.0.4, which fixes CVE-2026-109518: someone able to change the
   traffic between apt and the package mirror could get an unverified

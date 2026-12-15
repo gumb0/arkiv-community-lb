@@ -147,8 +147,12 @@ first-class concern, not an add-on.
   (`offer_max_lifetime` from the acceptance, so the record ends at or
   after its offer and one offer is accepted once); only a record
   never extended, told by its life, so a tunnel that reconnects after
-  the extend is no write and gets no burst, and not a provider found
-  serving wrong data or given a relay verdict. The
+  the extend is no write, and not a provider found serving wrong
+  data or given a relay verdict. The two checks without the extend
+  also run at the first admitted tunnel of each agreement after a
+  start of the LB: when the tunnel server restarted too, no provider
+  is reachable at the boot window. A later reconnect gets neither.
+  The
   tunnel server's admission callback is a route on the admin listener
   that reads the agent's agreements (`docs/TUNNELING.md`). The counts
   reach the chain at the flush, on its own interval. A counter record

@@ -145,7 +145,7 @@ relay that passes each request on. What it does not cover:
   and a port for a day whether the provider connects or not, and one
   operator with many keys can hold them all
   ([#57](https://github.com/gumb0/arkiv-community-lb/issues/57)).
-- **Discovery reads one page of offers.** More than two hundred offers
+- **Discovery reads one page of offers.** More than a hundred offers
   against the listing hide the rest for as long as the flood lasts
   ([MARKETPLACE.md](MARKETPLACE.md#offers)); a page of large offers
   makes the read time out

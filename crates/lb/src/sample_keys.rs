@@ -14,7 +14,7 @@ use crate::chain::{
 
 /// How often the page of keys to sample from is read again. A page
 /// read costs the reference as much as a sample, a page goes stale
-/// only as its entities expire, which the pick already skips, and two
+/// only as its entities expire, which the pick already skips, and a
 /// hundred keys hold long-lived records enough for a day.
 const KEY_PAGE_INTERVAL: Duration = Duration::from_secs(24 * 3600);
 

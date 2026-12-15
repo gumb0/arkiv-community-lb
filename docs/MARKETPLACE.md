@@ -73,7 +73,7 @@ Offers from providers that already have an agreement, and offers an
 agreement already points at, are skipped; a provider's duplicate
 offers are tolerated and the oldest taken. When there are more offers
 than free slots, older offers win. The poll reads one page of offers,
-two hundred at most. A flood of more offers than that would hide the
+a hundred at most. A flood of more offers than that would hide the
 real ones for as long as it lasts; this is a known limitation.
 
 ## Acceptance

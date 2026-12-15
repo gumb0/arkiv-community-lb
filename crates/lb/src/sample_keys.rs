@@ -8,7 +8,7 @@ use std::{
 
 use crate::chain::{
     ChainReader,
-    reader::{Condition, Query},
+    reader::{PAGE_LIMIT, Query},
     records::EntityKey,
 };
 
@@ -74,7 +74,8 @@ impl SampleKeys {
         self.page().read_at.is_some()
     }
 
-    /// Reads one page of entities alive past `height` and keeps their
+    /// Reads one page of entities alive past `height`, from a random
+    /// start in key order, and keeps their
     /// keys with their creation, last-write and expiry heights, at the
     /// first call, once the page is `interval` old, and once no key on
     /// it lives past `until`, the bound the caller's pick uses. A read
@@ -95,11 +96,24 @@ impl SampleKeys {
         if !due {
             return;
         }
-        let query = Query {
-            conditions: vec![Condition::ExpiresAfter(height)],
-            at_block: None,
-        };
-        match reader.query(&query).await {
+        // The page starts at a random point of the key space, so it
+        // differs from one read to the next and a provider cannot
+        // learn which entities are sampled. Keys are hashes, so every
+        // live entity is as likely to be on it as any other.
+        let start = EntityKey::from(rand::random::<[u8; 32]>());
+        let mut page = reader
+            .query(&Query::live_by_key(height).key_after(start))
+            .await;
+        // Not full: few keys follow the start, as on a chain with few
+        // entities. The page from the lowest key is taken instead,
+        // which on such a chain holds them all.
+        if page
+            .as_ref()
+            .is_ok_and(|page| (page.entities.len() as u64) < PAGE_LIMIT)
+        {
+            page = reader.query(&Query::live_by_key(height)).await;
+        }
+        match page {
             Ok(page) => {
                 let keys: Vec<SampleKey> = page
                     .entities
@@ -126,6 +140,11 @@ impl SampleKeys {
                 tracing::warn!(%error, "the page of live entities could not be read");
             }
         }
+    }
+
+    /// The keys on the page, in the order the node returned them.
+    pub fn keys(&self) -> Vec<EntityKey> {
+        self.page().keys.iter().map(|key| key.key).collect()
     }
 
     /// One key at random among those on the page that `keep` accepts.

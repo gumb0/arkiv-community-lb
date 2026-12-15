@@ -46,6 +46,10 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
 
 ### Changed
 
+- The page of entities the checks sample from starts at a random key
+  at every read, so it holds different entities each day. Before, the
+  node returned its oldest live entities every time, and a provider
+  could learn which keys were sampled (#81).
 - **The entity check is on again.** Each side reads the sampled
   entity at its own head, and the LB samples only an entity last
   written at or before the finalized height, which every provider in

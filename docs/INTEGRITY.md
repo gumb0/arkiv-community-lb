@@ -111,11 +111,13 @@ next round instead of at the end of the day: a page of short-lived
 entities would otherwise leave the rounds with nothing to sample for
 hours.
 
-Known weakness: the page a node returns for the same query is in the
-node's own order, so a stable set of long-lived entities can make the
-same page come back every day, and a provider could in time learn which
-entities are sampled. The fix, when it matters, is to walk a random
-number of pages before taking one. It is not done today.
+The page starts at a random key: the LB asks for the live entities
+whose keys follow a random point, in key order. Keys are hashes, so
+every live entity is as likely to be on the page as any other, and
+the page differs from one day to the next. A provider that logs the
+keys it is asked for learns one day's page at most. When fewer
+entities than a page follow the point, the LB takes the page from the
+lowest key, which on a chain with few entities holds them all.
 
 ## Verdicts
 

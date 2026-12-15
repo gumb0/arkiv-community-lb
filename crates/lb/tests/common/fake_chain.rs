@@ -57,8 +57,14 @@ struct State {
     /// The head every entity read was answered at, in order: the
     /// entity reads a round pays for.
     entity_reads_at: Vec<u64>,
-    /// The queries not by key, the page of keys a round pays for.
+    /// The queries from a start key: one for every read of the page
+    /// of keys, which reads again from the lowest key when few follow
+    /// its start.
     page_reads: u64,
+    /// Whether new entities get keys spread over the key space, as a
+    /// node's hashes are, and not the small numbers that read well in
+    /// a test.
+    spread_keys: bool,
     /// How long a query takes to answer.
     query_wait: Duration,
 }
@@ -122,6 +128,7 @@ impl FakeChain {
             operation_limit: usize::MAX,
             entity_reads_at: Vec::new(),
             page_reads: 0,
+            spread_keys: false,
             query_wait: Duration::ZERO,
         })))
     }
@@ -201,7 +208,7 @@ impl FakeChain {
         self.state().entity_reads_at.clone()
     }
 
-    /// How many queries were answered at the head so far.
+    /// How many times the page of keys was read so far.
     pub fn page_reads(&self) -> u64 {
         self.state().page_reads
     }
@@ -220,6 +227,12 @@ impl FakeChain {
     /// and the blocks still answer, until `heal`.
     pub fn fail_queries(&self, message: &str) {
         self.state().queries_down = Some(message.to_owned());
+    }
+
+    /// Entities written from now on get keys spread over the key
+    /// space.
+    pub fn spread_keys(&self) {
+        self.state().spread_keys = true;
     }
 
     /// Every query takes this long to answer, so queries sent together
@@ -259,7 +272,12 @@ impl State {
     }
 
     fn insert(&mut self, creator: Address, attributes: Attributes, expires_at: u64) -> EntityKey {
-        let key = B256::from(U256::from(self.next_key));
+        let number = B256::from(U256::from(self.next_key));
+        let key = if self.spread_keys {
+            alloy_primitives::keccak256(number)
+        } else {
+            number
+        };
         self.next_key += 1;
         self.entities.push(Entity {
             key,
@@ -362,7 +380,8 @@ impl State {
     /// is, which holds as long as a test does not patch mid-read.
     fn matching(&self, query: &Query) -> Vec<ArkivEntity> {
         let at = query.at_block.unwrap_or(self.head);
-        self.entities
+        let mut matching: Vec<ArkivEntity> = self
+            .entities
             .iter()
             .filter(|entity| entity.expires_at > at)
             .filter(|entity| {
@@ -372,7 +391,11 @@ impl State {
                     .all(|condition| entity.matches(condition))
             })
             .map(Entity::as_arkiv_entity)
-            .collect()
+            .collect();
+        if query.by_key {
+            matching.sort_by_key(|entity| entity.key);
+        }
+        matching
     }
 }
 
@@ -389,6 +412,7 @@ impl Entity {
     fn matches(&self, condition: &Condition) -> bool {
         match condition {
             Condition::Key(key) => self.key == *key,
+            Condition::KeyAfter(key) => self.key > *key,
             Condition::Creator(creator) => self.creator == *creator,
             Condition::Attribute(name, value) => self.attributes.get(name) == Some(value),
             Condition::ExpiresAfter(head) => self.expires_at > *head,
@@ -438,11 +462,11 @@ impl ChainReader for FakeChain {
                 message: message.clone(),
             });
         }
-        let by_key = query
+        let from_a_start_key = query
             .conditions
             .iter()
-            .any(|condition| matches!(condition, Condition::Key(_)));
-        if !by_key {
+            .any(|condition| matches!(condition, Condition::KeyAfter(_)));
+        if from_a_start_key {
             state.page_reads += 1;
         }
         let mut entities = state.matching(query);

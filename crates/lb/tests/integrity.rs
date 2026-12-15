@@ -16,7 +16,10 @@ use alloy_primitives::Address;
 use lb::{
     chain::{
         ChainWriter,
-        records::{Agreement, AttributeValue, Attributes, PAYLOAD_ATTRIBUTE, Record, Wei},
+        reader::PAGE_LIMIT,
+        records::{
+            Agreement, AttributeValue, Attributes, EntityKey, PAYLOAD_ATTRIBUTE, Record, Wei,
+        },
         writer::{Delete, Expiry, Patch},
     },
     config,
@@ -1065,6 +1068,50 @@ async fn a_chain_with_no_live_entity_skips_the_round() {
         2,
         "the page was read again, and held nothing alive"
     );
+}
+
+/// A chain of `count` live entities with keys spread over the key
+/// space, as a node's are.
+fn chain_of(count: usize) -> FakeChain {
+    let chain = FakeChain::new(Address::ZERO, CHAIN_ID);
+    chain.spread_keys();
+    for _ in 0..count {
+        chain.write_as(Address::ZERO, Attributes::default(), Expiry::Seconds(3600));
+    }
+    chain
+}
+
+/// The keys on the page after one more read of it.
+async fn page_after_a_read(keys: &SampleKeys, chain: &FakeChain) -> Vec<EntityKey> {
+    keys.load_if_due(chain, chain.head(), chain.head()).await;
+    keys.keys()
+}
+
+#[tokio::test]
+async fn the_page_of_keys_differs_from_one_read_to_the_next() {
+    // Twenty pages' worth, so a start key rarely has less than a page
+    // behind it.
+    let chain = chain_of(20 * PAGE_LIMIT as usize);
+    // Due at every call.
+    let keys = SampleKeys::new(Duration::ZERO);
+    let mut pages = Vec::new();
+    for _ in 0..5 {
+        let page = page_after_a_read(&keys, &chain).await;
+        assert_eq!(page.len() as u64, PAGE_LIMIT);
+        pages.push(page);
+    }
+    // All five the same would take all five start keys in the last
+    // twentieth of the key space.
+    assert!(pages.iter().any(|page| *page != pages[0]));
+}
+
+#[tokio::test]
+async fn a_chain_with_less_than_a_page_gives_every_key() {
+    let chain = chain_of(30);
+    let keys = SampleKeys::new(Duration::ZERO);
+    for _ in 0..5 {
+        assert_eq!(page_after_a_read(&keys, &chain).await.len(), 30);
+    }
 }
 
 #[tokio::test]

@@ -32,12 +32,18 @@ pub struct Query {
     /// The block the query is answered at, instead of the head. Not a
     /// condition: it goes in the request's options, not its text.
     pub at_block: Option<u64>,
+    /// Whether the rows come sorted by key, lowest first. Without it
+    /// the node answers in creation order.
+    pub by_key: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Condition {
     /// `$key = key(…)`: one entity.
     Key(EntityKey),
+    /// `$key > key(…)`: with the sort by key, the rows that follow
+    /// this point of the key space.
+    KeyAfter(EntityKey),
     Creator(Address),
     Attribute(&'static str, AttributeValue),
     /// `$expiresAt > head`: only records still alive at `head`. The node
@@ -56,7 +62,24 @@ impl Query {
                 Condition::Attribute("v", AttributeValue::I32(SCHEMA_VERSION)),
             ],
             at_block: None,
+            by_key: false,
         }
+    }
+
+    /// Entities of any writer and kind that are alive past `height`,
+    /// sorted by key.
+    pub fn live_by_key(height: u64) -> Self {
+        Self {
+            conditions: vec![Condition::ExpiresAfter(height)],
+            at_block: None,
+            by_key: true,
+        }
+    }
+
+    /// Only the rows whose key is greater than this one.
+    pub fn key_after(mut self, key: EntityKey) -> Self {
+        self.conditions.push(Condition::KeyAfter(key));
+        self
     }
 
     /// Answered at this block rather than at the head.
@@ -108,11 +131,17 @@ impl Query {
     }
 
     pub fn text(&self) -> String {
-        self.conditions
+        let filter = self
+            .conditions
             .iter()
             .map(Condition::text)
             .collect::<Vec<_>>()
-            .join(" AND ")
+            .join(" AND ");
+        if self.by_key {
+            format!("{filter} ORDER BY $key")
+        } else {
+            filter
+        }
     }
 }
 
@@ -120,6 +149,7 @@ impl Condition {
     fn text(&self) -> String {
         match self {
             Self::Key(key) => format!("$key = key({key:#x})"),
+            Self::KeyAfter(key) => format!("$key > key({key:#x})"),
             Self::Creator(creator) => format!("$creator = addr({creator:#x})"),
             Self::Attribute(name, value) => format!("{name} = {}", literal(value)),
             Self::ExpiresAfter(head) => format!("$expiresAt > u64({head})"),
@@ -489,6 +519,23 @@ mod tests {
              AND lb = addr(0x411e31d7ebbfd636af234954db5f598cd80a878c) \
              AND lb_listing = key(0x8863000000000000000000000000000000000000000000000000000000009057) \
              AND $expiresAt > u64(1000) AND $expiresAt <= u64(87400)"
+        );
+    }
+
+    #[test]
+    fn a_page_from_a_start_key_is_sorted_by_key() {
+        let start: EntityKey = "0x8863000000000000000000000000000000000000000000000000000000009057"
+            .parse()
+            .unwrap();
+        assert_eq!(
+            Query::live_by_key(1000).key_after(start).text(),
+            "$expiresAt > u64(1000) \
+             AND $key > key(0x8863000000000000000000000000000000000000000000000000000000009057) \
+             ORDER BY $key"
+        );
+        assert_eq!(
+            Query::live_by_key(1000).text(),
+            "$expiresAt > u64(1000) ORDER BY $key"
         );
     }
 

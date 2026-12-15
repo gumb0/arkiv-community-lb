@@ -13,7 +13,9 @@ service on the box: the LB itself, the chain-writer sidecar that signs
 its entity writes, and the tunnel server (frps). All three use host
 networking. Ports:
 
-- `8545` — the public JSON-RPC endpoint (open in the firewall)
+- `8545` — the public JSON-RPC endpoint (open to the reverse proxy or
+  CDN in front of it, see
+  [What the stack leaves to you](#what-the-stack-leaves-to-you))
 - `7000` — the frps control channel provider nodes dial (open)
 - `9545` — the admin API, loopback only (never opened; see below)
 - `8560` — the chain-writer sidecar, loopback only; the LB is its only
@@ -68,20 +70,44 @@ deployment, not to a later one.
   Clients need the first; the second goes into `tunnel_server` in
   `config.toml`, and a name there rather than an address is what
   makes a host move free for the providers ([Changes that reach every
-  provider](#changes-that-reach-every-provider)).
+  provider](#changes-that-reach-every-provider)). The two are
+  separate names when the public one goes through a CDN or any other
+  HTTP proxy: the tunnel port is plain TCP, so its name must point
+  straight at this box.
 - **Rate limiting**, at the same reverse proxy, per client address. The
   LB has no limit of its own on how many requests a client may send or
   how many run at once ([known
   limitations](LIMITATIONS.md#serving)), and the limit is also
   what bounds a provider sending traffic to its own node through the
-  public endpoint ([MARKETPLACE.md](MARKETPLACE.md#counting)).
+  public endpoint ([MARKETPLACE.md](MARKETPLACE.md#counting)). Behind
+  a CDN, every request reaches the proxy from the CDN's addresses, so
+  a limit per connecting address limits nobody. Limit at the CDN, or
+  by the client address the CDN passes on in a header, accepted only
+  from the CDN's addresses.
+
+Close the LB's port to everything but the proxy or CDN in front of
+it. A client that connects to it directly is not rate limited.
+
+- With the reverse proxy on this box, set `public` under `[listen]`
+  in `config.toml` to `127.0.0.1:8545`, and leave 8545 closed in the
+  firewall.
+- With the proxy or a CDN elsewhere, open the port it connects to
+  only to its addresses.
+
+The proxy must let through what the LB allows: a request of up to
+`max_request_size` (2 MiB), an answer of up to `max_response_size`
+(64 MiB), and an answer that takes up to `request_timeout` (30 s).
+Some proxies' defaults are lower. The LB answers CORS itself
+([ENDPOINT.md](ENDPOINT.md)), so the proxy must not add CORS headers
+of its own: a browser refuses an answer that carries them twice.
 
 ## First deployment
 
-1. Firewall first: inbound allow TCP 22, 7000, and 8545 (or 443,
-   with the reverse proxy in front, see
-   [What the stack leaves to you](#what-the-stack-leaves-to-you));
-   everything else denied.
+1. Firewall first: inbound allow TCP 22 and 7000, and deny
+   everything else. The public endpoint needs one more port, as
+   [What the stack leaves to you](#what-the-stack-leaves-to-you)
+   says: 443 with a reverse proxy on this box, or 8545 open only to
+   a proxy or CDN elsewhere.
    ICMP is your choice — nothing here depends on ping either way.
 2. Install Docker with the compose plugin:
    <https://docs.docker.com/engine/install/>.

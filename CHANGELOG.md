@@ -84,10 +84,11 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
   which has the fixed musl and zlib and an OpenSSL with one known
   issue left, in QUIC, which the tunnel server does not use. Before,
   `alpine:3.22` was whatever the build host had pulled last.
-- The writer's Node image moves to 22.23.5 on `trixie-slim`, the
+- The writer's Node image moves to 22.24.0 on `trixie-slim`, the
   Debian release the LB image is on. On Debian 12 the image carried
-  known issues in apt, PAM, zlib and zstd; on 13 only the zstd one is
-  left, shared with the LB image.
+  known issues in apt, PAM, zlib and zstd; on 13 one in zstd and one
+  in glibc are left, shared with the LB image, and neither image
+  reaches them while it runs.
 - `rustls` moves to 0.23.46, for four advisories in the TLS the LB
   uses toward its reference endpoint. The most serious
   ones, of moderate severity, are handshake messages accepted at the

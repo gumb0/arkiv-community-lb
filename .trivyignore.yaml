@@ -45,6 +45,16 @@ vulnerabilities:
       decompresses zstd at runtime. Neither the LB binary nor Node links
       libzstd, and only apt uses it, while the image builds. Remove it
       when the trixie-slim pins move to images with 1.5.7+dfsg-1+deb13u1.
+  - id: CVE-2026-136270
+    purls:
+      - pkg:deb/debian/libc6
+      - pkg:deb/debian/libc-bin
+    statement: >-
+      The LB and writer images. glibc lets a local user gain root through
+      a setuid program and the OUTPUT_CHARSET environment variable. Each
+      image runs one process as a user that is not root, the LB binary or
+      Node, and neither starts a setuid program. Remove it when the
+      trixie-slim pins move to images with 2.41-12+deb13u6.
   - id: CVE-2026-116587
     purls:
       - pkg:golang/github.com/go-jose/go-jose/v4

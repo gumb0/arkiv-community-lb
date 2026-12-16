@@ -438,11 +438,12 @@ impl<R: ChainReader, W: ChainWriter> Agent<R, W> {
         if let Some(integrity) = &self.integrity {
             integrity.check(provider.clone()).await;
             if provider.serving_wrong_data() {
-                tracing::info!(
-                    provider = %provider.id,
-                    agreement = %agreement,
+                let message = if extend {
                     "admission: serving wrong data, the agreement record is not extended"
-                );
+                } else {
+                    "admission: serving wrong data"
+                };
+                tracing::info!(provider = %provider.id, agreement = %agreement, "{message}");
                 return;
             }
         }
@@ -453,11 +454,12 @@ impl<R: ChainReader, W: ChainWriter> Agent<R, W> {
         if let Some(relay_check) = &self.relay_check {
             relay_check.burst(provider.clone()).await;
             if provider.has_relay_verdict() {
-                tracing::info!(
-                    provider = %provider.id,
-                    agreement = %agreement,
+                let message = if extend {
                     "admission: a relay verdict, the agreement record is not extended"
-                );
+                } else {
+                    "admission: a relay verdict"
+                };
+                tracing::info!(provider = %provider.id, agreement = %agreement, "{message}");
                 return;
             }
         }

@@ -272,6 +272,39 @@ anything that forwards to it, as a static provider with
   stopped by hand before; `systemctl disable arkiv-lb-stack` keeps it
   down across a reboot.
 
+## What to watch
+
+The stack sends no alerts. Its state is in `/nodes`, its history in
+`/stats` and the rest in the log, and none of them tells anybody
+unless something reads it. Put these checks into the monitoring you
+already run.
+
+| Watch | Check | When it fails |
+|---|---|---|
+| The public endpoint answers | An `eth_blockNumber` through the public name, from outside | Clients are not served |
+| Providers are eligible | The count of eligible providers in `/nodes` | At zero, clients get `no healthy provider` |
+| The LB key has gas | `the LB key is low on GLM` in the log | A dry key stops every write; agreements expire one `agreement_life` after the last refresh |
+| The reference answers | `could not be read` in the log, and the endpoint's usage page if it is metered | Discovery, the lag check and the integrity checks stop, and the refresh cannot write |
+| Writes land | `a refresh did not land`, `a flush batch was not answered` in the log | One line can be a slow chain. Repeated, records are not extended or counts not written |
+| Verdicts | `integrity` or `relay` as `ineligibility_reason` in `/nodes` | A provider served wrong data or looks like a relay ([INTEGRITY.md](INTEGRITY.md), [RELAY_CHECK.md](RELAY_CHECK.md)) |
+| Settle ran | The output of each run, on the machine that runs it | `PAID BUT NOT RECEIPTED` or `MAY HAVE PAID` needs a person before the next run ([Paying the providers](#paying-the-providers)) |
+
+The checks on the box, as commands:
+
+```sh
+# Eligible providers.
+curl -s 127.0.0.1:9545/nodes | jq '[.[] | select(.eligible)] | length'
+
+# Providers out by a verdict.
+curl -s 127.0.0.1:9545/nodes \
+  | jq -r '.[] | select(.ineligibility_reason == "integrity"
+      or .ineligibility_reason == "relay") | "\(.id) \(.ineligibility_reason)"'
+
+# The log lines above, over the last hour.
+docker compose logs --since 1h lb | grep -E \
+  'low on GLM|could not be read|did not land|was not answered'
+```
+
 ## What normal operation costs
 
 Two meters run while the LB serves: the reference endpoint's quota,

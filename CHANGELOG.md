@@ -10,6 +10,14 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-16
+
+The LB finds a provider that runs no node and passes its requests on
+to a public endpoint; the entity check is on again and samples
+different entities each day; providers are checked when they connect
+after a start; the images are scanned for known vulnerabilities each
+week.
+
 ### Added
 
 - **The relay check** ([docs/RELAY_CHECK.md](docs/RELAY_CHECK.md)):
@@ -38,6 +46,9 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
   `--entity-delays-ms`) and answer entity reads with an error
   (`--lie error-entity`), and four scenarios use it: `relay-to-delayed`,
   `relay-to-lb`, `jittery-honest` and `error-entity`.
+- A weekly scan of the stack's images for known vulnerabilities,
+  `tests/image-scan.sh`, also run on demand. It fails on a high or
+  critical finding that has a fixed version.
 - `npm run receipts` in `settle/` writes the receipts for a transfer
   that landed without them, after a run that printed `PAID BUT NOT
   RECEIPTED` or `MAY HAVE PAID`. It checks the transfer on the payout
@@ -93,6 +104,8 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
   known issues in apt, PAM, zlib and zstd; on 13 one in zstd and one
   in glibc are left, shared with the LB image, and neither image
   reaches them while it runs.
+- The writer and settle move to viem 2.58.10, which pins ws 8.23.1;
+  ws 8.21.0 has CVE-2026-140009.
 - `rustls` moves to 0.23.46, for four advisories in the TLS the LB
   uses toward its reference endpoint. The most serious
   ones, of moderate severity, are handshake messages accepted at the
@@ -423,7 +436,8 @@ First release: the proxy core over a configured provider list.
 - Test rig (`crates/rig/`): scenarios over the shipped binary and real
   dev-node containers, plus a standalone load generator.
 
-[Unreleased]: https://github.com/gumb0/arkiv-community-lb/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/gumb0/arkiv-community-lb/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/gumb0/arkiv-community-lb/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/gumb0/arkiv-community-lb/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/gumb0/arkiv-community-lb/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/gumb0/arkiv-community-lb/compare/v0.3.0...v0.4.0

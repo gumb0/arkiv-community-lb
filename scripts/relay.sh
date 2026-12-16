@@ -19,15 +19,22 @@ Restarting the relay leaves the tunnel up: the tunnel client dials its
 local target per incoming connection.
 
 Environment:
-  RIG_BINARY   the rig binary (default ~/rig), built for Debian 12
-  RELAY_NAME   container name, the host name on the network (default rig-relay)
-  RELAY_PORT   port it listens on in the network (default 8546)
+  RIG_BINARY      the rig binary (default ~/rig), built for Debian 12
+  RELAY_NAME      container name, the host name on the network (default rig-relay)
+  RELAY_PORT      port it listens on in the network (default 8546)
+  RELAY_UPSTREAM  where the relay sends requests (default the node's
+                  execution client); another endpoint's URL makes this
+                  a provider that runs no node of its own
+  RELAY_DELAY_MS  hold every request this long before it is passed on
+                  (default 0), as an endpoint that adds a delay does
 USAGE
 }
 
 BINARY="${RIG_BINARY:-$HOME/rig}"
 NAME="${RELAY_NAME:-rig-relay}"
 PORT="${RELAY_PORT:-8546}"
+UPSTREAM="${RELAY_UPSTREAM:-http://execution:8545}"
+DELAY_MS="${RELAY_DELAY_MS:-0}"
 # Has the system's CA certificates, which the relay's HTTP client needs
 # to start, and Debian 12's glibc.
 IMAGE="gcr.io/distroless/cc-debian12"
@@ -48,7 +55,7 @@ start(){
   net="$(network)"
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   docker run -d --name "$NAME" --network "$net" -v "$BINARY":/rig:ro "$IMAGE" \
-    /rig relay --listen "0.0.0.0:$PORT" --upstream http://execution:8545 "$@" >/dev/null
+    /rig relay --listen "0.0.0.0:$PORT" --upstream "$UPSTREAM" --delay-ms "$DELAY_MS" "$@" >/dev/null
   sleep 1
   docker logs "$NAME"
 }

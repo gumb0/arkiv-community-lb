@@ -98,6 +98,14 @@ of its own: a browser refuses an answer that carries them twice.
 
 ## First deployment
 
+The host is a Linux machine with a public address, used for this
+stack alone. Two cores and 4 GB of memory are enough to start; under
+load the cores fill first, so add cores, not memory
+([What normal operation costs](#what-normal-operation-costs)). Give
+it 80 GB of disk: the images are built on the box, and each update's
+build adds to Docker's build cache, which `docker builder prune`
+empties.
+
 1. Firewall first: inbound allow TCP 22 and 7000, and deny
    everything else. The public endpoint needs one more port, as
    [What the stack leaves to you](#what-the-stack-leaves-to-you)

@@ -17,7 +17,9 @@ networking. Ports:
   CDN in front of it, see
   [What the stack leaves to you](#what-the-stack-leaves-to-you))
 - `7000` — the frps control channel provider nodes dial (open)
-- `9545` — the admin API, loopback only (never opened; see below)
+- `9545` — the admin API, loopback only and never opened in the
+  firewall; reached from another machine through the reverse proxy or
+  an ssh forward ([Day to day](#day-to-day))
 - `8560` — the chain-writer sidecar, loopback only; the LB is its only
   client
 - tunnel ports, one per marketplace slot from `remote_port_start`
@@ -204,9 +206,10 @@ anything that forwards to it, as a static provider with
   container that is recreated loses its log: `docker compose up -d`
   after a change to `.env`, `compose.yaml` or the image, and every
   release. Copy the log out first if you need it.
-- Admin API from a workstation: the port is loopback-only by design,
-  so forward it — `ssh -L 9545:127.0.0.1:9545 <box>` — and use it at
-  `http://127.0.0.1:9545` locally:
+- The admin API has no authentication, so its port stays on loopback
+  and closed in the firewall. Its routes:
+  - `/health` says that the LB runs and whether its boot window has
+    closed.
   - `/nodes` shows each provider's eligibility and the reason when it
     is out, its counts, its last integrity verdict with the height
     it was given at, and the fastest of its last timed reads
@@ -214,8 +217,19 @@ anything that forwards to it, as a static provider with
   - A JSON-RPC request POSTed to `/node/{id}` is forwarded to that one
     provider, eligibility ignored.
   - `/stats` serves each provider's counts per hour for the last 31
-    days ([STATS.md](STATS.md)); a dashboard's backend reads it
-    through the same kind of forward.
+    days ([STATS.md](STATS.md)).
+  - `/admission` is the tunnel server's, on this box.
+
+  There are two ways to reach it from another machine:
+  - For a service, such as a dashboard's backend or your monitoring:
+    a route on the reverse proxy that forwards to `127.0.0.1:9545`,
+    behind a bearer token or limited to known client addresses. Pass
+    only the routes the service reads, `/nodes`, `/stats` and
+    `/health`, and never `/admission`.
+  - For a person at a terminal: an ssh forward,
+    `ssh -L 9545:127.0.0.1:9545 <box>`, then
+    `http://127.0.0.1:9545` locally. It needs no setup and reaches
+    every route.
 - `config.toml` changes: `docker compose restart lb` — the file is
   mounted in and read at startup; no rebuild. With the marketplace on,
   a stop or a restart writes the counts to the chain first and waits
@@ -597,7 +611,8 @@ the addresses of the first two as network values, like genesis.
 The provider's key is the operator's own: it posts the offer, signs
 the tunnel token and receives the payouts, and the node repository's
 README covers it. The admin API has no key; it is loopback-only, and
-that is its whole protection.
+that is its whole protection, apart from what a route on the reverse
+proxy adds ([Day to day](#day-to-day)).
 
 ### Rotating the settle key
 

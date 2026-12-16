@@ -386,20 +386,39 @@ A release is a git tag with its notes on GitHub. Deploy one with
 ```sh
 git fetch --tags && git checkout v0.2.0
 docker compose build
-docker compose stop
+docker compose stop lb
 docker compose up -d
 ```
 
 The build takes a few minutes, and the running stack serves meanwhile.
-`docker compose stop` stops the LB before the sidecar, so the LB
-writes its counts first; it can take up to `stop_grace_period`
-(200 s). Do not shorten this to `docker compose up -d --build`: when
-the sidecar's image changes too, compose replaces the sidecar while
-the old LB still runs, and the LB's last write finds no sidecar. The
-counts since the last flush are then lost. `up -d` starts the new
-stack. The tunnel clients reconnect on their own and `/nodes` fills
-in within the boot window. Nothing on the providers' side changes
-unless the notes say so.
+`stop lb` stops the LB alone, which writes its counts while the
+sidecar is still up; it can take up to `stop_grace_period` (200 s).
+Do not shorten this to `docker compose up -d --build`: when the
+sidecar's image changes too, compose replaces the sidecar while the
+old LB still runs, and the LB's last write finds no sidecar. The
+counts since the last flush are then lost. `up -d` starts the new LB
+and replaces the sidecar and the tunnel server only if their images
+changed. The tunnel server keeps running through the update, so the
+providers' tunnels stay up and the new LB admits them at its first
+probes. Nothing on the providers' side changes unless the notes say
+so.
+
+What to check, here and after any stop and start of the LB:
+
+1. Before `up -d`, the old LB's log has a `flush patched=N` line
+   after `stopping: the counts go to the chain first`, and no `a
+   flush batch was not answered` line between them. Note
+   `served_period` of a provider or two from `/nodes` before the
+   stop, to compare in step 4.
+2. The new log has `arkiv-lb started` with the version of the tag,
+   and one `agreement adopted` line per agreement.
+3. The providers are back: an `eligibility flip` line with
+   `eligible=true` for each within the first seconds, and `/nodes`
+   shows them eligible. When the tunnel server was restarted too,
+   they come back as their tunnels reconnect, a little later, each
+   with an `admission: the probes passed` line.
+4. `served_period` in `/nodes` is what it was before the stop, or
+   higher: the LB reads the counts back from the chain at start.
 
 Before updating, check the config keys the new tag adds or removes:
 the LB refuses to start on an unknown key, so a removed one has to
@@ -407,7 +426,7 @@ leave `config.toml` first. The release notes say, and
 `git diff v0.1.0 v0.2.0 -- config.example.toml` shows every change
 between two tags.
 
-Going back is the same two commands with the previous tag.
+Going back is the same commands with the previous tag.
 
 ## Changes that reach every provider
 
@@ -662,7 +681,9 @@ Symptom, then where to look.
   it. Check `ARKIV_RPC_URL` and look for `reference unanswered`.
 - **`boot window closed with no provider admitted` at start, with no
   `eligibility flip` lines.** Nothing passed its first probes: check the
-  tunnels and `health.chain_id`.
+  tunnels and `health.chain_id`. The line alone is normal after a
+  restart of the whole stack: the tunnels come back after the window,
+  and the `eligibility flip` lines follow.
 - **`reference unanswered: chain head lag goes unchecked`.** Not an
   outage: serving continues, only lag verdicts stop. The line appears
   once per change of state, as does its counterpart `reference

@@ -29,22 +29,16 @@ networking. Ports:
 Machine-local files, all untracked with a tracked `.example` beside
 them:
 
-- `config.toml` — the LB config. The container runs as uid 65534
-  (nobody), and a bind mount keeps the host file's permissions, so the
-  file must be world-readable: `chmod 644` — the usual default for new
-  files — is right, and safe, since the config holds no secrets. With
-  `chmod 600` the LB cannot read its config and refuses to start.
+- `config.toml` — the LB config. It holds no secrets.
 - `.env` — `ARKIV_RPC_URL` (and `ARKIV_API_KEY` if the endpoint is
   metered) for the reference endpoint, which the LB and the sidecar
   share; a real environment variable beats the file
-- `writer.key` — the sidecar's signing key, one `0x`-prefixed hex line.
-  Compose mounts it into the container as a secret, so it never enters
-  the container's environment. The sidecar reads it as the container's
-  `node` user, uid 1000, so the file must belong to that uid:
-  `chown 1000:1000 writer.key && chmod 600 writer.key`. Root still
-  edits it; nobody else on the box can read it. There is no example
-  file: create it with the key's text, and keep the key funded (see
-  [Day to day](#day-to-day))
+- `writer.key` — the sidecar's signing key. Compose mounts it into
+  the container as a secret, so it never enters the container's
+  environment. There is no example file.
+
+[First deployment](#first-deployment) says how to create each, with
+the permissions it needs.
 
 One named volume, `lb-state`, holds the LB's hourly stats file
 (`stats.file` in the config): the last 31 days of hourly buckets per
@@ -61,8 +55,7 @@ match `listen.admin` in `config.toml`.
 
 Three things a public endpoint needs are not in this repository, on
 purpose: they are solved the same way for any HTTP service, and the
-deployment chooses the tools. All three belong to the first
-deployment, not to a later one.
+deployment chooses the tools.
 
 - **TLS.** The LB serves plain HTTP on 8545. Put a reverse proxy in
   front of it that terminates TLS and forwards to `127.0.0.1:8545`,
@@ -73,8 +66,8 @@ deployment, not to a later one.
   `config.toml`, and a name there rather than an address is what
   makes a host move free for the providers ([Changes that reach every
   provider](#changes-that-reach-every-provider)). The two are
-  separate names when the public one goes through a CDN or any other
-  HTTP proxy: the tunnel port is plain TCP, so its name must point
+  separate names when the public one goes through a CDN or a proxy
+  elsewhere: the tunnel port is plain TCP, so its name must point
   straight at this box.
 - **Rate limiting**, at the same reverse proxy, per client address. The
   LB has no limit of its own on how many requests a client may send or
@@ -117,11 +110,24 @@ of its own: a browser refuses an answer that carries them twice.
    examples:
    - `cp .env.example .env` — set `ARKIV_RPC_URL` to the Arkiv
      reference endpoint (and `ARKIV_API_KEY` if it is metered).
-   - `writer.key` — the sidecar's signing key, as one line. This is the
-     LB's on-chain identity: the address it derives to is what the
-     provider tooling ships, so a new key is a new LB. Fund it before
-     the first start: the first thing the LB does is write its listing.
-   - `cp config.example.toml config.toml`, then by section:
+   - `writer.key` — the sidecar's signing key, as one `0x`-prefixed
+     hex line. This is the LB's on-chain identity: the address it
+     derives to is what the provider tooling ships, so a new key is a
+     new LB. Fund it before the first start, since the first thing
+     the LB does is write its listing, and keep it funded
+     ([Day to day](#day-to-day)). The sidecar reads the file as uid
+     1000, so give it to that uid:
+
+     ```sh
+     chown 1000:1000 writer.key && chmod 600 writer.key
+     ```
+
+     Root can still edit it, and nobody else on the box can read it.
+   - `cp config.example.toml config.toml`. The LB's container runs as
+     uid 65534 and reads the file with the permissions it has on the
+     host, so it must be world-readable: `chmod 644 config.toml`,
+     the usual default for a new file. With `chmod 600` the LB cannot
+     read its config and does not start. Then by section:
      - `[health]`: set `chain_id` to the network's chain id (a wrong
        value quarantines every provider).
      - `[marketplace]`: set `wei_per_call` (the price) and
@@ -708,8 +714,9 @@ Symptom, then where to look.
 - **Clients get `no healthy provider`.** No provider is eligible;
   `/nodes` says why for each, as above.
 - **The LB exits at start.** A config error names the field. A config
-  the container cannot read is the file-permission rule in
-  [What runs where](#what-runs-where).
+  the container cannot read needs `chmod 644 config.toml`, and a
+  sidecar that cannot read its key needs `writer.key` owned by uid
+  1000 ([First deployment](#first-deployment)).
 - **After a crash** (the process killed, an out-of-memory stop, a host
   reboot): Docker starts the LB again, and nothing is to be done by
   hand. Started again, the LB reads its agreements and their open

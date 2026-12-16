@@ -243,7 +243,7 @@ state from the chain at every start.
 ## Settlement
 
 **Settle** is a separate command-line tool with its own key, run on a
-schedule, once a week by default. A run reads every closed counter
+schedule or by hand. A run reads every closed counter
 record that has no receipt yet and computes what each provider is
 owed: count times rate, from the records. It pays each provider once
 for all of its records, with one GLM transfer on the payout chain, and

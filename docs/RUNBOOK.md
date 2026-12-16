@@ -518,15 +518,19 @@ the LB never waits for it.
 box by preference, an operator's machine included, because the key
 that pays exists in the process environment for the length of a run,
 and this box faces the internet. Same-box is allowed; then give the
-key per invocation rather than leaving it in a file here.
+key on the command line of each run, as shown below, and do not store
+it in a file on this box.
 
 **What it needs.** The same `.env` at the repository root that the
 stack uses, with the settle block filled in: whose records to pay, and
 the payout chain's endpoint, chain id and GLM contract. Every field is
-documented in `.env.example`. The key is not among them — it is given
-per invocation, below. It runs on Node 22 with npm, which the box does
-not have unless you install it: the stack's containers bring their
-own.
+documented in `.env.example`. The key is not among them: it is given
+on the command line of each run, below. The key's address must hold
+three things: the GLM owed, gas on the payout chain for the
+transfers, and gas on Arkiv for the receipts. The rehearsal prints
+the balances and says which is short. Settle runs on Node 22 with
+npm, which the box does not have unless you install it: the stack's
+containers bring their own.
 
 **How a run goes.** Rehearse first, always. It reads and prints, signs
 nothing and writes nothing:
@@ -548,19 +552,20 @@ SETTLE_PRIVATE_KEY=0x... npm run settle -- --pay
 
 A run pays every closed record that has no receipt yet, so what it
 pays is decided by the chain and not by a flag. A run started after
-another has finished pays nobody twice, so a weekly cron and a command
+another has finished pays nobody twice, so a daily cron and a command
 run by hand are the same run. Two runs at the same time are not safe:
 both read the same records as unpaid and both pay them. Do not start a
 run by hand while the cron's run may be going.
 
-**From a cron.** On the machine that runs it: a clone of this
-repository with `settle/` installed (`npm ci`) and a `.env` at its
-root holding the reference endpoint and the settle block, nothing
-else; the key in a file only that user can read; and one line, here
-for Monday 06:00:
+**From a cron.** Not on the LB's box: a cron needs the key in a file,
+and that box faces the internet. On the machine that runs it: a clone
+of this repository with `settle/` installed (`npm ci`) and a `.env`
+at its root holding the reference endpoint and the settle block,
+nothing else; the key in a file only that user can read; and one
+line, here for every day at 06:00:
 
 ```
-0 6 * * 1  cd /home/settle/arkiv-community-lb/settle && SETTLE_PRIVATE_KEY=$(cat /home/settle/.settle.key) npm run settle -- --pay >> /home/settle/settle.log 2>&1
+0 6 * * *  cd /home/settle/arkiv-community-lb/settle && SETTLE_PRIVATE_KEY=$(cat /home/settle/.settle.key) npm run settle -- --pay >> /home/settle/settle.log 2>&1
 ```
 
 Keep the log: it is the only record of a run that paid and could not
@@ -609,7 +614,7 @@ the addresses of the first two as network values, like genesis.
 | | The LB key | The settle key | The reference API key |
 |---|---|---|---|
 | What it does | Signs every record the LB writes: the listing, agreements, counter records. Its address is the LB's identity: what the tooling trusts records by | Sends the GLM transfers on the payout chain and writes the receipts on Arkiv, one address on both chains, so a receipt's creator is the transfer's sender | Opens the metered reference endpoint for the LB, the sidecar and settle |
-| Where it lives | `writer.key` on this box, mounted into the sidecar as a secret, never in an environment | Given to a settle run per invocation; never on this box | `ARKIV_API_KEY` in `.env` on this box and on the settle machine |
+| Where it lives | `writer.key` on this box, mounted into the sidecar as a secret, never in an environment | Given on the command line of each settle run; never on this box | `ARKIV_API_KEY` in `.env` on this box and on the settle machine |
 | What it must hold | Gas on Arkiv, for the writes ([Day to day](#day-to-day)) | The GLM owed, and gas on both chains: the payout chain for the transfers, Arkiv for the receipts | Quota ([What normal operation costs](#what-normal-operation-costs)) |
 | If it leaks | Anyone can write records as the LB: forge agreements, alter counts. Rotate at once | Anyone can spend the GLM in it, and write receipts that mark records paid. Rotate at once | Anyone can spend the quota. Rotate at the endpoint |
 | Rotating it | A new key is a new LB: the tooling ships the new address, every agreement expires unrefreshed, every provider re-onboards with a new offer. Settle the old key's records first. Announce it like a host move | In two steps, below: [Rotating the settle key](#rotating-the-settle-key) | Edit `.env`, then `docker compose up -d` here and nothing on the settle machine beyond its own `.env` |

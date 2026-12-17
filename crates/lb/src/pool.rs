@@ -24,6 +24,7 @@ use crate::{
     chain::records::{Address, EntityKey},
     config,
     integrity::Verdict,
+    recent_times::{RecentTimes, Summary},
 };
 
 /// How a provider entered the pool.
@@ -95,9 +96,11 @@ pub struct Provider {
     /// Source of the most recent health signal. Starts as `Probe`:
     /// born-ineligible means no passing probe yet.
     last_health_source: AtomicU8,
-    /// Round-trip time of the last block-height probe. `u64::MAX`
-    /// means this provider has not been probed yet.
+    /// Round-trip time of the last answered block-height probe.
+    /// `u64::MAX` means this provider has not answered one yet.
     last_probe_ms: AtomicU64,
+    /// The round-trip times of the answered probes.
+    probe_times: RecentTimes,
     /// When the entry was made: the point `last_answer_ms` counts from,
     /// since an `Instant` has no atomic and the hot path takes no lock.
     created: Instant,
@@ -177,6 +180,7 @@ impl Provider {
             transport_failures: AtomicU64::new(0),
             last_health_source: AtomicU8::new(HealthSignal::Probe as u8),
             last_probe_ms: AtomicU64::new(u64::MAX),
+            probe_times: RecentTimes::default(),
             created: Instant::now(),
             last_answer_ms: AtomicU64::new(u64::MAX),
             timed_reads: Mutex::default(),
@@ -211,10 +215,18 @@ impl Provider {
         self.unanswered_probe_streak.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// An answered probe ends the unanswered streak.
-    pub fn record_answered_probe(&self) {
+    /// An answered probe ends the unanswered streak, and its round-trip
+    /// time is recorded.
+    pub fn record_answered_probe(&self, time: Duration) {
         self.unanswered_probe_streak.store(0, Ordering::Relaxed);
         self.record_answer();
+        // Only an answered probe has a time: a refused connection
+        // fails in under a millisecond and would be the fastest of
+        // the hour.
+        // u64::MAX would read back as "never probed", so clamp to -1.
+        let millis = u64::try_from(time.as_millis()).unwrap_or(u64::MAX - 1);
+        self.last_probe_ms.store(millis, Ordering::Relaxed);
+        self.probe_times.record(time);
     }
 
     fn record_answer(&self) {
@@ -276,18 +288,17 @@ impl Provider {
         self.transport_failures.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// Records one block-height probe's round-trip time.
-    pub fn record_probe_duration(&self, duration: Duration) {
-        // u64::MAX would read back as "never probed", so clamp to -1.
-        let millis = u64::try_from(duration.as_millis()).unwrap_or(u64::MAX - 1);
-        self.last_probe_ms.store(millis, Ordering::Relaxed);
-    }
-
     pub fn last_probe_ms(&self) -> Option<u64> {
         match self.last_probe_ms.load(Ordering::Relaxed) {
             u64::MAX => None,
             millis => Some(millis),
         }
+    }
+
+    /// The fastest answered probe of the last hour, and how many were
+    /// answered.
+    pub fn probe_times(&self) -> Option<Summary> {
+        self.probe_times.summary()
     }
 
     /// The timed reads, locked. Poisoning is ignored.
@@ -973,8 +984,29 @@ mod tests {
             !provider.answered_since(later),
             "the answer came before that moment"
         );
-        provider.record_answered_probe();
+        provider.record_answered_probe(Duration::from_millis(5));
         assert!(provider.answered_since(later), "a probe is an answer too");
+    }
+
+    #[test]
+    fn only_answered_probes_have_a_time() {
+        let pool = pool(&["a"]);
+        let provider = &pool.snapshot()[0];
+
+        provider.record_unanswered_probe();
+        assert_eq!(provider.probe_times(), None);
+        assert_eq!(provider.last_probe_ms(), None);
+
+        provider.record_answered_probe(Duration::from_millis(25));
+        provider.record_answered_probe(Duration::from_millis(40));
+        provider.record_unanswered_probe();
+
+        let summary = Summary {
+            floor_ms: 25,
+            count: 2,
+        };
+        assert_eq!(provider.probe_times(), Some(summary));
+        assert_eq!(provider.last_probe_ms(), Some(40));
     }
 
     #[test]

@@ -235,13 +235,13 @@ impl Monitor {
     async fn probe(&self, provider: &Provider, reference_height: Option<u64>) -> bool {
         let started = std::time::Instant::now();
         let height = self.query_block_number(&provider.id, &provider.url).await;
-        provider.record_probe_duration(started.elapsed());
+        let time = started.elapsed();
         let Some(height) = height else {
             provider.record_unanswered_probe();
             provider.record_health(false, self.config.flip_after, HealthSignal::Probe);
             return false;
         };
-        provider.record_answered_probe();
+        provider.record_answered_probe(time);
         provider.record_height(height);
 
         // Ahead of the reference, or behind it within the tolerance, is

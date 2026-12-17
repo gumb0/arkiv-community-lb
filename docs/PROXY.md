@@ -106,11 +106,11 @@ no separate snapshot or cache.
   no provider answer, such as connection errors, timeouts, 2xx answers
   without a JSON body, 400 answers without a JSON-RPC body, any other
   status, and incomplete response bodies.
-- `last_probe_ms` is the round-trip time of the latest provider
-  `eth_blockNumber` health probe, including failed attempts, measured
-  in whole milliseconds. It is `null` before the first probe; a
-  round trip shorter than one millisecond is reported as zero. It remains
-  `null` when an unanswered chain check prevents the height probe.
+- `last_probe_ms` is the round-trip time of the latest
+  `eth_blockNumber` health probe the provider answered, measured in
+  whole milliseconds. A probe that got no answer leaves it as it was:
+  a refused connection fails in under a millisecond, which is no
+  answer time. It is `null` until the first answered probe.
 - `timed_read_floor_ms` is the fastest answer among the provider's
   last timed reads, the relay check's reads, in whole milliseconds. It
   is `null` until the provider has a whole window of them, and stays

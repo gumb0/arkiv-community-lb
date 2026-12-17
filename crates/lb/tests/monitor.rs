@@ -101,6 +101,10 @@ async fn probes_admit_a_healthy_provider() {
         "a passing probe records its round-trip time"
     );
     assert!(
+        provider.probe_times().is_some_and(|times| times.count >= 1),
+        "and it is among the probe times"
+    );
+    assert!(
         provider.last_height().is_some_and(|height| height >= 1),
         "a passing probe records the height it saw"
     );
@@ -115,9 +119,13 @@ async fn a_killed_provider_is_quarantined_and_readmitted_on_recovery() {
 
     rpc.down.store(true, Ordering::Relaxed);
     wait_for_eviction(&provider).await;
-    assert!(
-        provider.last_probe_ms().is_some(),
-        "failed probes still record how long they took"
+    // The probes go on while it is down, and none of them has a time.
+    let answered = provider.probe_times().map(|times| times.count);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        provider.probe_times().map(|times| times.count),
+        answered,
+        "an unanswered probe is not among the probe times"
     );
 
     rpc.down.store(false, Ordering::Relaxed);

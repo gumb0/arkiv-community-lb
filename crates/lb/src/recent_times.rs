@@ -20,6 +20,7 @@ pub struct Summary {
 }
 
 /// The times recorded in one period of `SLOT`.
+#[derive(Debug)]
 struct Slot {
     /// Which period the slot holds, counted from `started`.
     /// `u64::MAX` means none yet.
@@ -32,6 +33,7 @@ struct Slot {
 /// five-minute slot. A slot is used again an hour later, which is how
 /// old times drop out. Atomics only: the Proxy records into it on
 /// every answered request.
+#[derive(Debug)]
 pub struct RecentTimes {
     started: Instant,
     slots: [Slot; SLOTS as usize],

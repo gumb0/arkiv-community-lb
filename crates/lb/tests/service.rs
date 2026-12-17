@@ -264,7 +264,7 @@ async fn nodes_is_a_current_view_of_the_pool() {
         "the latest signal is visible even when eligibility did not flip"
     );
 
-    provider.record_probe_duration(Duration::from_millis(7));
+    provider.record_answered_probe(Duration::from_millis(7));
     provider.record_height(0);
     for _ in 0..3 {
         provider.record_health(true, 3, HealthSignal::Probe);

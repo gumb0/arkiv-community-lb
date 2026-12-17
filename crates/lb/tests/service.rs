@@ -269,8 +269,8 @@ async fn nodes_is_a_current_view_of_the_pool() {
     for _ in 0..3 {
         provider.record_health(true, 3, HealthSignal::Probe);
     }
-    provider.record_served();
-    provider.record_served();
+    provider.record_served(Duration::ZERO);
+    provider.record_served(Duration::ZERO);
     provider.record_transport_failure();
     provider.record_integrity(Verdict::Divergence, 1_204_000);
 

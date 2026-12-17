@@ -494,6 +494,39 @@ async fn dead_provider_fails_over_invisibly() {
 }
 
 #[tokio::test]
+async fn an_answer_time_is_the_answering_providers_own() {
+    // The first provider times out after 200 ms and the second
+    // answers after 30 ms. The second's time is its own, without the
+    // 200 ms the request lost before it; an answer slower than the
+    // timeout would not be an answer, so the bound cannot be missed.
+    let (slow, _slow_fake) = fake_provider(b"{}", Duration::from_secs(2)).await;
+    let answer = br#"{"jsonrpc":"2.0","id":4,"result":"ok"}"#;
+    let (fast, _fast_fake) = fake_provider(answer, Duration::from_millis(30)).await;
+    let (service, public) = start_lb_with(&[slow, fast], |config| {
+        config.proxy.attempt_timeout = Duration::from_millis(200);
+    })
+    .await;
+
+    let (status, _) = post(&public, request(4)).await;
+    assert_eq!(status, 200);
+
+    let providers = service.pool.snapshot();
+    assert_eq!(
+        providers[0].answer_times(),
+        None,
+        "a timeout is no answer time"
+    );
+    let times = providers[1].answer_times().expect("the answer's time");
+    assert_eq!(times.count, 1);
+    assert!(times.floor_ms >= 30, "got {} ms", times.floor_ms);
+    assert!(
+        times.floor_ms < 200,
+        "without the first provider's timeout, got {} ms",
+        times.floor_ms
+    );
+}
+
+#[tokio::test]
 async fn exhausted_budget_answers_no_provider_with_the_request_id() {
     let addrs = [dead_addr().await, dead_addr().await, dead_addr().await];
     let (_service, public) = start_lb(&addrs).await;

@@ -181,7 +181,7 @@ async fn forward_with_failover(state: &ProxyState, body: Bytes) -> Response {
                 // No health credit for an answer: successes count only
                 // from probes, so served traffic cannot outvote the
                 // Monitor's verdicts or readmit a quarantined provider.
-                provider.record_served();
+                provider.record_served(attempt_started.elapsed());
                 log_outcome(started, attempts, Some(&provider.id), "answered");
                 return response;
             }

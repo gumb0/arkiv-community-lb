@@ -101,6 +101,8 @@ pub struct Provider {
     last_probe_ms: AtomicU64,
     /// The round-trip times of the answered probes.
     probe_times: RecentTimes,
+    /// How long the provider took over each client request it answered.
+    answer_times: RecentTimes,
     /// When the entry was made: the point `last_answer_at_ms` counts
     /// from, since an `Instant` has no atomic and the hot path takes no
     /// lock.
@@ -182,6 +184,7 @@ impl Provider {
             last_health_source: AtomicU8::new(HealthSignal::Probe as u8),
             last_probe_ms: AtomicU64::new(u64::MAX),
             probe_times: RecentTimes::default(),
+            answer_times: RecentTimes::default(),
             created: Instant::now(),
             last_answer_at_ms: AtomicU64::new(u64::MAX),
             timed_reads: Mutex::default(),
@@ -258,12 +261,19 @@ impl Provider {
         self.unanswered_probe_streak.load(Ordering::Relaxed)
     }
 
-    /// One completed forward. Answers, not attempts: this is the
-    /// billing basis.
-    pub fn record_served(&self) {
+    /// One completed forward, and how long the provider took to answer
+    /// it. Answers, not attempts: this is the billing basis.
+    pub fn record_served(&self, time: Duration) {
         self.served.fetch_add(1, Ordering::Relaxed);
         self.served_total.fetch_add(1, Ordering::Relaxed);
         self.record_answer();
+        self.answer_times.record(time);
+    }
+
+    /// The fastest answer to a client request in the last hour, and how
+    /// many were answered.
+    pub fn answer_times(&self) -> Option<Summary> {
+        self.answer_times.summary()
     }
 
     /// The settlement period just written and closed: its count is no
@@ -865,7 +875,7 @@ mod tests {
         // A request answered before the agreement's record was read
         // still counts: the period's count on the chain is added to it,
         // not written over it.
-        provider.record_served();
+        provider.record_served(Duration::ZERO);
         provider.seed_served(48213);
         assert_eq!(provider.served.load(Ordering::Relaxed), 48214);
         // The total is this process's own count: what the chain
@@ -881,7 +891,7 @@ mod tests {
         // The closing write carries ten; three more are answered while
         // it is in flight, and they belong to the next period.
         for _ in 0..3 {
-            provider.record_served();
+            provider.record_served(Duration::ZERO);
         }
         provider.subtract_served(10);
         assert_eq!(provider.served_total.load(Ordering::Relaxed), 3);
@@ -979,7 +989,7 @@ mod tests {
         let provider = &pool.snapshot()[0];
         let before = Instant::now();
         assert!(!provider.answered_since(before), "born unanswered");
-        provider.record_served();
+        provider.record_served(Duration::ZERO);
         assert!(provider.answered_since(before));
         std::thread::sleep(Duration::from_millis(20));
         let later = Instant::now();
@@ -989,6 +999,24 @@ mod tests {
         );
         provider.record_answered_probe(Duration::from_millis(5));
         assert!(provider.answered_since(later), "a probe is an answer too");
+    }
+
+    #[test]
+    fn a_served_request_is_among_the_answer_times() {
+        let pool = pool(&["a"]);
+        let provider = &pool.snapshot()[0];
+        assert_eq!(provider.answer_times(), None);
+
+        provider.record_served(Duration::from_millis(90));
+        provider.record_served(Duration::from_millis(30));
+        // A probe's time is the probes', not the answers'.
+        provider.record_answered_probe(Duration::from_millis(5));
+
+        let summary = Summary {
+            floor_ms: 30,
+            count: 2,
+        };
+        assert_eq!(provider.answer_times(), Some(summary));
     }
 
     #[test]

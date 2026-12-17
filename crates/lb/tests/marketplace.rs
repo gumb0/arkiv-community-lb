@@ -1210,7 +1210,7 @@ fn served_by(pool: &Pool, address: Address) -> u64 {
 fn serve(pool: &Pool, address: Address, requests: u64) {
     let member = pool.get(&format!("{address:#x}")).expect("in the pool");
     for _ in 0..requests {
-        member.record_served();
+        member.record_served(Duration::ZERO);
     }
 }
 

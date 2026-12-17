@@ -13,6 +13,7 @@ pub mod marketplace;
 pub mod monitor;
 pub mod pool;
 pub mod proxy;
+pub mod recent_times;
 pub mod relay_check;
 pub mod sample_keys;
 pub mod service;

@@ -101,12 +101,13 @@ pub struct Provider {
     last_probe_ms: AtomicU64,
     /// The round-trip times of the answered probes.
     probe_times: RecentTimes,
-    /// When the entry was made: the point `last_answer_ms` counts from,
-    /// since an `Instant` has no atomic and the hot path takes no lock.
+    /// When the entry was made: the point `last_answer_at_ms` counts
+    /// from, since an `Instant` has no atomic and the hot path takes no
+    /// lock.
     created: Instant,
     /// Milliseconds after `created` of the last answer, to a client
     /// request or to a probe. `u64::MAX` means none yet.
-    last_answer_ms: AtomicU64,
+    last_answer_at_ms: AtomicU64,
     /// The relay check's timed reads. A `Mutex`: written once per timed
     /// read, never on the hot path.
     timed_reads: Mutex<TimedReads>,
@@ -182,7 +183,7 @@ impl Provider {
             last_probe_ms: AtomicU64::new(u64::MAX),
             probe_times: RecentTimes::default(),
             created: Instant::now(),
-            last_answer_ms: AtomicU64::new(u64::MAX),
+            last_answer_at_ms: AtomicU64::new(u64::MAX),
             timed_reads: Mutex::default(),
         }
     }
@@ -230,11 +231,13 @@ impl Provider {
     }
 
     fn record_answer(&self) {
-        self.last_answer_ms.store(self.age_ms(), Ordering::Relaxed);
+        self.last_answer_at_ms
+            .store(self.age_ms(), Ordering::Relaxed);
     }
 
-    /// Milliseconds since the entry was made, the clock `last_answer_ms`
-    /// is read on. The process's uptime fits a u64 many times over.
+    /// Milliseconds since the entry was made, the clock
+    /// `last_answer_at_ms` is read on. The process's uptime fits a u64
+    /// many times over.
     fn age_ms(&self) -> u64 {
         self.created.elapsed().as_millis() as u64
     }
@@ -243,7 +246,7 @@ impl Provider {
     /// probe, at `since` or after. A provider that did is slow, not
     /// down.
     pub fn answered_since(&self, since: Instant) -> bool {
-        let last = self.last_answer_ms.load(Ordering::Relaxed);
+        let last = self.last_answer_at_ms.load(Ordering::Relaxed);
         if last == u64::MAX {
             return false;
         }

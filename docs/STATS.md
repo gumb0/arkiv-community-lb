@@ -67,11 +67,11 @@ hour kept is served. Any other value is answered with 400.
   keeps its buckets for the 31 days; one that joined appears at its
   first completed hour.
 - `served` counts completed answers, the same number the counter
-  records carry; `transport_failures` counts attempts at the provider
-  that produced no answer. The LB's three counters are the requests it
-  answered itself: `no_healthy_provider` when no provider was
-  eligible, `timed_out` when the request deadline passed,
-  `no_provider_answered` when the retry budget ran out.
+  records carry up to their cap; `transport_failures` counts attempts
+  at the provider that produced no answer. The LB's three counters
+  are the requests it answered itself: `no_healthy_provider` when no
+  provider was eligible, `timed_out` when the request deadline
+  passed, `no_provider_answered` when the retry budget ran out.
 - Every hour the LB ran has a bucket, a zero one if nothing happened;
   an hour with no bucket is one the LB was not running.
 

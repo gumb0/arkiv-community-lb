@@ -142,8 +142,7 @@ and every answer is honest
 ([MARKETPLACE.md](MARKETPLACE.md#counting)). The rate limiter in front
 of the LB bounds the pace per client address; a **payout cap per
 agreement per settlement period** bounds the gain whatever the number
-of addresses. This is the first change in the order at the end,
-because it is small and it closes a hole in the payment itself. A
+of addresses. The LB has this cap now, as `max_calls_per_period`. A
 budget per period for the whole LB would bound the total the same
 way, shared between the providers in proportion to their counts; the
 cap per agreement is simpler and bounds each provider on its own.
@@ -411,12 +410,12 @@ one flow, in the shape of the v1 one in MARKETPLACE.md:
 
 ![The marketplace flow with every piece of this note in place](marketplace-future-flow.svg)
 
-Not every piece needs the others. The payout cap, the rate bid, the
-availability component, the method units and the registry each stand
-alone on v1 as it is. Acceptance after the tunnel changes the
-admission token and the order of the writes, and the benchmark's rate
-at acceptance depends on it. The bond needs a contract on the payout
-chain and nothing else here. The tier per period needs the benchmark.
+Not every piece needs the others. The rate bid, the availability
+component, the method units and the registry each stand alone on v1
+as it is. Acceptance after the tunnel changes the admission token and
+the order of the writes, and the benchmark's rate at acceptance
+depends on it. The bond needs a contract on the payout chain and
+nothing else here. The tier per period needs the benchmark.
 What ties them is the records: every piece is one more field
 in the listing, the offer, the agreement record or the counter
 record, read by the party that already reads that record.
@@ -426,9 +425,9 @@ record, read by the party that already reads that record.
 In the order the steps are worth taking, each small enough to be one
 change:
 
-1. **A payout cap per agreement per settlement period.** One config
-   value and a check in the flush. Closes the self-dealing hole in the
-   payment, whatever the rate limiter in front of the LB does.
+1. **A payout cap per agreement per settlement period.** Built since
+   this note was written: `max_calls_per_period`
+   ([MARKETPLACE.md](MARKETPLACE.md#counting)).
 2. **Offers that carry a rate, cheapest first.** The offer payload
    gains a field, the listing's rate becomes the ceiling, and discovery
    sorts by rate before age. No new record.

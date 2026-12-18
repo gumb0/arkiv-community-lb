@@ -552,3 +552,46 @@ async fn a_younger_open_record_is_deleted_at_the_flush() {
     agent.flush().await;
     assert_eq!(counter(&chain, oldest).await.count, 12);
 }
+
+#[tokio::test]
+async fn a_count_over_the_cap_is_written_as_the_cap() {
+    let chain = FakeChain::new(LB, CHAIN_ID);
+    let agreement = seed_agreement(&chain, provider(1), 20000, 3 * DAY);
+    let key = seed_counter(&chain, agreement, provider(1), 0, 1);
+    let pool = Arc::new(Pool::new(&[]).expect("empty pool"));
+    let agent = start(&chain, &capped_at(5), &pool).await.expect("starts");
+    serve(&pool, provider(1), 8);
+
+    agent.flush().await;
+    assert_eq!(
+        counter(&chain, key).await.count,
+        5,
+        "the cap, not the count"
+    );
+    assert_eq!(served_by(&pool, provider(1)), 8, "the entry keeps counting");
+
+    // Over the cap, the record already says all it will: nothing written.
+    serve(&pool, provider(1), 1);
+    let writes_before = chain.transactions().len();
+    agent.flush().await;
+    assert_eq!(chain.transactions().len(), writes_before);
+    assert_eq!(counter(&chain, key).await.count, 5);
+}
+
+#[tokio::test]
+async fn a_cap_lowered_below_a_records_count_writes_the_record_down_to_it() {
+    let chain = FakeChain::new(LB, CHAIN_ID);
+    let agreement = seed_agreement(&chain, provider(1), 20000, 3 * DAY);
+    // Written under a higher cap, before a restart with this one.
+    let key = seed_counter(&chain, agreement, provider(1), 8, 1);
+    let pool = Arc::new(Pool::new(&[]).expect("empty pool"));
+    let agent = start(&chain, &capped_at(5), &pool).await.expect("starts");
+
+    agent.flush().await;
+    assert_eq!(counter(&chain, key).await.count, 5);
+    assert_eq!(
+        served_by(&pool, provider(1)),
+        8,
+        "the entry keeps its count"
+    );
+}

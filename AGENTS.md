@@ -152,24 +152,24 @@ first-class concern, not an add-on.
   also run at the first admitted tunnel of each agreement after a
   start of the LB: when the tunnel server restarted too, no provider
   is reachable at the boot window. A later reconnect gets neither.
-  The
-  tunnel server's admission callback is a route on the admin listener
-  that reads the agent's agreements (`docs/TUNNELING.md`). The counts
-  reach the chain at the flush, on its own interval. A counter record
-  is a copy of its provider entry's count for the current settlement
-  period, never a running total: the entry is seeded from the record
-  when the agent learns it, records are opened at zero, and counts
-  move only by patch — a create whose answer is lost is a record the
-  LB does not know it has, and the next read would count what it
-  carries into the entry a second time. The flush reads the open
-  records back before it writes, since a batch is one transaction and
-  one key that has gone fails every count in it. A record whose
-  period is over is closed, and a second batch opens its successor,
-  which is only right once the close has landed. An error from a
-  write does not say it did not land: a record memory held that is no
-  longer open is read by its key, and one found closed takes its
-  count off the entry. A deliberate stop
-  writes the counts alone, before the agent's task returns.
+  The tunnel server's admission callback is a route on the admin
+  listener that reads the agent's agreements (`docs/TUNNELING.md`).
+  The counts reach the chain at the flush, on its own interval. A
+  counter record is a copy of its provider entry's count for the
+  current settlement period, at most `max_calls_per_period` (the
+  entry counts on past it), never a running total: the entry is
+  seeded from the record when the agent learns it, records are opened
+  at zero, and counts move only by patch — a create whose answer is
+  lost is a record the LB does not know it has, and the next read
+  would count what it carries into the entry a second time. The flush
+  reads the open records back before it writes, since a batch is one
+  transaction and one key that has gone fails every count in it. A
+  record whose period is over is closed, and a second batch opens its
+  successor, which is only right once the close has landed. An error
+  from a write does not say it did not land: a record memory held
+  that is no longer open is read by its key, and one found closed
+  takes its count off the entry. A deliberate stop writes the counts
+  alone, before the agent's task returns.
 - Providers behind NAT reach the LB through **frp tunnels**; a tunneled
   provider is a plain `http://127.0.0.1:<port>` URL to the Proxy. The choice,
   the admission design, and the measurements are in `docs/TUNNELING.md` — not

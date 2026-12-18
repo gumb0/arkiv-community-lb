@@ -4,6 +4,7 @@
 
 pub mod fake_chain;
 pub mod fake_provider;
+pub mod marketplace;
 pub mod signer;
 
 use std::{

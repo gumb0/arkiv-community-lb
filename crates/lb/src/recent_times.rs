@@ -71,8 +71,16 @@ impl RecentTimes {
     fn record_at(&self, period: u64, time: Duration) {
         let slot = &self.slots[(period % SLOTS) as usize];
         // The slot holds the period of an hour ago, so it starts
-        // again. A record that lands between the swap and the two
-        // stores is cleared with it: one time lost at a turnover.
+        // again.
+        //
+        // This is a race, left as it is: the slot's three values are
+        // not changed in one step. Until the two stores below are
+        // done, a time another thread records into the slot is lost,
+        // and a reader gets the slot's values of an hour ago. It is
+        // rare: a slot starts again once in five minutes, at its
+        // first record, and another thread has to use the same slot
+        // in the few instructions between. The times are only shown
+        // in `/nodes`; nothing is decided from them.
         if slot.period.swap(period, Ordering::Relaxed) != period {
             slot.fastest_ms.store(u32::MAX, Ordering::Relaxed);
             slot.count.store(0, Ordering::Relaxed);

@@ -112,21 +112,24 @@ no separate snapshot or cache.
   status, and incomplete response bodies.
 - `times` says how fast the provider answers, in whole milliseconds,
   by what was asked of it. Each `floor_ms` is the fastest answer of
-  its group and each `count` is how many answers the group holds. A
+  its group and each `count` is how many times the group holds. A
   group with nothing in it has a `count` of 0 and `null` elsewhere.
-  Only an answer has a time: a refused connection fails in under a
-  millisecond, and a timeout takes as long as the timeout.
+  A failure is never a time: a refused connection fails in under a
+  millisecond. For probes and client requests a timeout is no time
+  either. The times are kept in memory, so every group starts empty
+  when the LB starts.
   - `probes` are the `eth_blockNumber` health probes the provider
     answered in about the last hour. `last_ms` is the time of the
     latest answered one, however long ago.
   - `timed_reads` are the relay check's reads, the last `window` of
-    them and not the last hour. `floor_ms` is the number the relay
-    check judges by. A relay verdict needs a whole window, so a
-    `floor_ms` at or above the delay is no verdict while `count` is
-    under `window`. All of it stays empty when the relay check is
-    off.
-    `last_secs_ago` is how long ago a timed read's time was last
-    recorded, a read that ran into its timeout included.
+    them and not the last hour. A read that ran into its timeout
+    counts as a time, the timeout itself, since a provider must not
+    avoid a verdict by not answering. `floor_ms` is the number the
+    relay check judges by. A relay verdict needs a whole window, so
+    a `floor_ms` at or above the delay is no verdict while `count`
+    is under `window`. `last_secs_ago` is how long ago a timed
+    read's time was last recorded. All of it stays empty when the
+    relay check is off.
   - `answers` are the client requests the provider answered in about
     the last hour, each timed from sending it to that provider until
     its whole body was read.

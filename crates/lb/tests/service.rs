@@ -580,6 +580,16 @@ async fn a_request_naming_a_timed_read_in_flight_is_held_for_the_delay() {
     // Anyone can send that key. The request is held, and served.
     let held = timed_post(&public, &read).await;
     assert!(held >= DELAY, "{held:?}");
+    // The hold is the LB's, before the request is sent on: it is not
+    // in the time of the provider that answered.
+    let answers: Vec<_> = service
+        .pool
+        .snapshot()
+        .iter()
+        .filter_map(|provider| provider.answer_times())
+        .collect();
+    assert_eq!(answers.len(), 1, "one provider answered it");
+    assert!(answers[0].floor_ms < DELAY.as_millis() as u32);
     // The provider whose read it was is not judged by it.
     assert!(!honest.has_relay_verdict());
     assert!(honest.timed_read_floor_ms().expect("a timed read") < DELAY.as_millis() as u32);

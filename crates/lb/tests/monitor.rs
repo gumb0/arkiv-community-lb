@@ -121,7 +121,11 @@ async fn a_killed_provider_is_quarantined_and_readmitted_on_recovery() {
     wait_for_eviction(&provider).await;
     // The probes go on while it is down, and none of them has a time.
     let answered = provider.probe_times().map(|times| times.count);
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let unanswered = provider.unanswered_probe_streak();
+    wait_for("one more unanswered probe", || {
+        provider.unanswered_probe_streak() > unanswered
+    })
+    .await;
     assert_eq!(
         provider.probe_times().map(|times| times.count),
         answered,

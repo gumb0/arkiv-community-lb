@@ -225,7 +225,7 @@ impl Provider {
         // Only an answered probe has a time: a refused connection
         // fails in under a millisecond and would be the fastest of
         // the hour.
-        // u64::MAX would read back as "never probed", so clamp to -1.
+        // u64::MAX would read back as "never answered", so clamp to -1.
         let millis = u64::try_from(time.as_millis()).unwrap_or(u64::MAX - 1);
         self.last_probe_ms.store(millis, Ordering::Relaxed);
         self.probe_times.record(time);

@@ -499,7 +499,7 @@ async fn an_answer_time_is_the_answering_providers_own() {
     // answers after 30 ms. The second's time is its own, without the
     // 200 ms the request lost before it; an answer slower than the
     // timeout would not be an answer, so the bound cannot be missed.
-    let (slow, _slow_fake) = fake_provider(b"{}", Duration::from_secs(2)).await;
+    let (slow, slow_fake) = fake_provider(b"{}", Duration::from_secs(2)).await;
     let answer = br#"{"jsonrpc":"2.0","id":4,"result":"ok"}"#;
     let (fast, _fast_fake) = fake_provider(answer, Duration::from_millis(30)).await;
     let (service, public) = start_lb_with(&[slow, fast], |config| {
@@ -509,6 +509,7 @@ async fn an_answer_time_is_the_answering_providers_own() {
 
     let (status, _) = post(&public, request(4)).await;
     assert_eq!(status, 200);
+    assert_eq!(slow_fake.requests(), 1, "the slow provider was tried");
 
     let providers = service.pool.snapshot();
     assert_eq!(

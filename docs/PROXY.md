@@ -121,8 +121,10 @@ no separate snapshot or cache.
     latest answered one, however long ago.
   - `timed_reads` are the relay check's reads, the last `window` of
     them and not the last hour. `floor_ms` is the number the relay
-    check judges by; it is `null` until the provider has a whole
-    window, and stays `null` when the relay check is off.
+    check judges by. A relay verdict needs a whole window, so a
+    `floor_ms` at or above the delay is no verdict while `count` is
+    under `window`. All of it stays empty when the relay check is
+    off.
     `last_secs_ago` is how long ago a timed read's time was last
     recorded, a read that ran into its timeout included.
   - `answers` are the client requests the provider answered in about

@@ -24,6 +24,9 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
   - `last_probe_ms` is `times.probes.last_ms`;
   - `timed_read_floor_ms` is `times.timed_reads.floor_ms`;
   - `last_timed_read_secs_ago` is `times.timed_reads.last_secs_ago`.
+- The timed reads' fastest time shows for a window that is not full
+  yet, where it was `null` until the window filled.
+  `times.timed_reads.count` says how many reads the window holds.
 - The last probe's time is that of the last probe the provider
   answered. Before, a probe with no answer set it too, so it read 0
   for a provider whose tunnel was down.

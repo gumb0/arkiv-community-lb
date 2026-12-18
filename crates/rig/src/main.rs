@@ -579,6 +579,12 @@ fn timed_read_floor(node: &serde_json::Value) -> &serde_json::Value {
     &node["times"]["timed_reads"]["floor_ms"]
 }
 
+/// Whether one provider's `/nodes` row holds a whole window of timed
+/// reads.
+fn window_is_full(node: &serde_json::Value, window: u32) -> bool {
+    node["times"]["timed_reads"]["count"] == window
+}
+
 /// Polls `/nodes` until the condition holds; panics after `timeout` —
 /// or right away when `/nodes` stops answering, which after a
 /// successful boot means the LB is gone.
@@ -910,6 +916,9 @@ async fn liar(lie: relay::Lie, check: &str, evidence: &str) {
 /// default, and what the stand-in for a delayed endpoint adds.
 const RELAY_DELAY: Duration = Duration::from_millis(150);
 
+/// The window of the two scenarios with a relay in them.
+const RELAY_WINDOW: u32 = 3;
+
 /// The checks' sections for the relay scenarios: integrity rounds
 /// `integrity_interval` apart, and timed reads at short intervals, so
 /// a window of `window` fills in seconds.
@@ -965,7 +974,7 @@ async fn relay_to_delayed() {
         &writer.url,
         "",
         "",
-        &relay_check_config("5s", 3),
+        &relay_check_config("5s", RELAY_WINDOW),
     );
     let mut lb = Lb::spawn(&root, &config, Some(node));
     wait_ready(&mut lb).await;
@@ -1017,7 +1026,7 @@ async fn relay_to_lb() {
         // probe round.
         "chainid_check_interval = \"0s\"\n",
         "",
-        &relay_check_config("5s", 3),
+        &relay_check_config("5s", RELAY_WINDOW),
     );
     let mut lb = Lb::spawn(&root, &config, Some(node));
     wait_ready(&mut lb).await;
@@ -1088,7 +1097,7 @@ async fn jittery_honest() {
     wait_nodes(
         "a full window at the jittery provider",
         Duration::from_secs(90),
-        |nodes| !timed_read_floor(provider(nodes, "jittery")).is_null(),
+        |nodes| window_is_full(provider(nodes, "jittery"), WINDOW),
     )
     .await;
     // A verdict is set by the read that fills the window, and every
@@ -1159,7 +1168,7 @@ async fn expect_relay_verdict(lb: &Lb) {
             provider(nodes, "relay")["integrity_verdict"] == "match"
                 && ["honest-0", "honest-1"]
                     .iter()
-                    .all(|id| !timed_read_floor(provider(nodes, id)).is_null())
+                    .all(|id| window_is_full(provider(nodes, id), RELAY_WINDOW))
         },
     )
     .await;

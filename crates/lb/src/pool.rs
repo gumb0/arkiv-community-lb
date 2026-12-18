@@ -120,8 +120,6 @@ pub struct Provider {
 #[derive(Debug, Default)]
 struct TimedReads {
     times: VecDeque<u32>,
-    /// Whether `times` holds a whole window, as of the last record.
-    full: bool,
     last: Option<Instant>,
 }
 
@@ -332,7 +330,7 @@ impl Provider {
         while reads.times.len() > window {
             reads.times.pop_front();
         }
-        reads.full = reads.times.len() == window;
+        let full = reads.times.len() == window;
         reads.last = Some(Instant::now());
 
         let fast = |millis: u32| Duration::from_millis(millis.into()) < delay;
@@ -341,7 +339,7 @@ impl Provider {
             // fast, so one such answer is enough, whatever the rest of
             // the window says.
             self.set_eligibility_and_log(Gate::Relay, true, HealthSignal::Relay);
-        } else if reads.full && !reads.times.iter().any(|time| fast(*time)) {
+        } else if full && !reads.times.iter().any(|time| fast(*time)) {
             // A node answers slowly now and then, so only a whole
             // window with no fast answer is a verdict. The evidence is
             // logged when the verdict is new, not at every slow read
@@ -360,14 +358,10 @@ impl Provider {
         }
     }
 
-    /// The fastest answer in the window, in ms; `None` until the window
-    /// is full, since a verdict needs a whole one.
+    /// The fastest answer among the timed reads the window holds, in
+    /// ms; `None` when it holds none.
     pub fn timed_read_floor_ms(&self) -> Option<u32> {
-        let reads = self.timed_reads();
-        if !reads.full {
-            return None;
-        }
-        reads.times.iter().copied().min()
+        self.timed_reads().times.iter().copied().min()
     }
 
     /// How many timed reads the window holds.
@@ -797,15 +791,19 @@ mod tests {
     }
 
     #[test]
-    fn a_window_not_yet_full_has_no_floor() {
+    fn a_window_not_yet_full_has_a_floor_and_a_count() {
         let pool = pool(&["a"]);
         let provider = &pool.snapshot()[0];
         assert_eq!(provider.timed_read_floor_ms(), None);
-        provider.record_timed_read(Duration::from_millis(20), 3, DELAY);
+        assert_eq!(provider.timed_read_count(), 0);
         provider.record_timed_read(Duration::from_millis(30), 3, DELAY);
-        assert_eq!(provider.timed_read_floor_ms(), None);
-        provider.record_timed_read(Duration::from_millis(40), 3, DELAY);
+        provider.record_timed_read(Duration::from_millis(20), 3, DELAY);
         assert_eq!(provider.timed_read_floor_ms(), Some(20));
+        assert_eq!(provider.timed_read_count(), 2);
+        // The count stops at the window.
+        provider.record_timed_read(Duration::from_millis(40), 3, DELAY);
+        provider.record_timed_read(Duration::from_millis(50), 3, DELAY);
+        assert_eq!(provider.timed_read_count(), 3);
     }
 
     /// The delay the relay tests judge by, and times on either side

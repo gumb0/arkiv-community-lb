@@ -2957,8 +2957,9 @@ async fn a_newcomer_gets_its_burst_of_timed_reads_before_its_record_is_extended(
     })
     .await;
     let entry = fleet.pool.snapshot()[0].clone();
-    assert!(
-        entry.timed_read_floor_ms().is_some(),
+    assert_eq!(
+        entry.timed_read_count(),
+        RELAY_CHECK.window,
         "a full window by the time of the extend"
     );
     assert!(!entry.has_relay_verdict());
@@ -2988,7 +2989,7 @@ async fn a_record_extended_before_the_start_is_checked_at_its_first_tunnel() {
     let entry = fleet.pool.snapshot()[0].clone();
     wait_for("the integrity check and the burst", || {
         entry.last_verdict().map(|(verdict, _)| verdict) == Some(Verdict::Match)
-            && entry.timed_read_floor_ms().is_some()
+            && entry.timed_read_count() == RELAY_CHECK.window
     })
     .await;
 
@@ -3058,7 +3059,7 @@ async fn a_burst_with_no_page_of_keys_does_not_cost_the_extend() {
     })
     .await;
     let entry = fleet.pool.snapshot()[0].clone();
-    assert_eq!(entry.timed_read_floor_ms(), None, "not timed");
+    assert_eq!(entry.timed_read_count(), 0, "not timed");
     assert!(entry.is_eligible());
 }
 

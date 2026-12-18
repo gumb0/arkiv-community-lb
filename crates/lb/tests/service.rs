@@ -419,6 +419,11 @@ fn timed_read_floor(node: &serde_json::Value) -> &serde_json::Value {
     &node["times"]["timed_reads"]["floor_ms"]
 }
 
+/// Whether the provider's window, of two in these tests, is full.
+fn window_is_full(node: &serde_json::Value) -> bool {
+    node["times"]["timed_reads"]["count"] == 2
+}
+
 /// `/nodes` once `accept` is true of it, within ten seconds.
 async fn nodes_until(
     admin: &str,
@@ -498,7 +503,7 @@ async fn a_configured_relay_check_times_the_providers() {
     let admin = format!("http://{}", service.admin_addr);
 
     let nodes = nodes_until(&admin, |nodes| {
-        timed_read_floor(&nodes[0]).is_u64() && timed_read_floor(&nodes[1]).is_u64()
+        window_is_full(&nodes[0]) && window_is_full(&nodes[1])
     })
     .await;
     assert!(nodes[0]["times"]["timed_reads"]["last_secs_ago"].is_u64());
@@ -552,7 +557,7 @@ async fn a_request_naming_a_timed_read_in_flight_is_held_for_the_delay() {
     let public = format!("http://{}", service.public_addr);
     // The start burst is over, so nothing is in flight.
     nodes_until(&admin, |nodes| {
-        timed_read_floor(&nodes[0]).is_u64() && timed_read_floor(&nodes[1]).is_u64()
+        window_is_full(&nodes[0]) && window_is_full(&nodes[1])
     })
     .await;
 
@@ -577,7 +582,7 @@ async fn a_request_naming_a_timed_read_in_flight_is_held_for_the_delay() {
     assert!(held >= DELAY, "{held:?}");
     // The provider whose read it was is not judged by it.
     assert!(!honest.has_relay_verdict());
-    assert!(honest.timed_read_floor_ms().expect("a full window") < DELAY.as_millis() as u32);
+    assert!(honest.timed_read_floor_ms().expect("a timed read") < DELAY.as_millis() as u32);
 
     service.shutdown().await;
 }

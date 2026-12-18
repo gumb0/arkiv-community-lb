@@ -312,8 +312,7 @@ struct ProbeTimes {
 /// The relay check's window of timed reads.
 #[derive(Serialize)]
 struct TimedReadTimes {
-    /// Null until the window is full: it is what a verdict is judged
-    /// by, and a verdict needs a whole window.
+    /// What a verdict is judged by, once the window is full.
     floor_ms: Option<u32>,
     /// How many reads the window holds.
     count: usize,

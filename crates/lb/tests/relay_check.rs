@@ -547,9 +547,13 @@ async fn the_reads_of_the_schedule_reach_the_window() {
     const SLOW_MS: u32 = 60;
     // The burst fills the window with fast answers. Only reads that
     // come after it can push every one of them out.
+    until("the burst fills the window", || {
+        provider.timed_read_count() == WINDOW
+    })
+    .await;
     floor_reaches(|floor| floor < SLOW_MS)
         .await
-        .expect("the burst fills the window");
+        .expect("the burst's answers are fast");
     fleet.fakes[0]
         .delay_ms
         .store(SLOW_MS.into(), Ordering::Relaxed);
@@ -659,7 +663,7 @@ async fn every_healthy_provider_gets_a_burst_once_the_page_is_read() {
     // cannot have filled it.
     let snapshot = fleet.pool.snapshot();
     tokio::time::timeout(Duration::from_secs(10), async {
-        while snapshot[0].timed_read_floor_ms().is_none() {
+        while snapshot[0].timed_read_count() < WINDOW {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })

@@ -2,79 +2,68 @@
 
 The load balancer behind `community.rpc.arkiv.network`: one public read
 endpoint over community-run [Arkiv](https://arkiv.network) RPC nodes.
-Providers are discovered through an on-chain marketplace, paid in GLM for the
-requests they serve, and checked for integrity — the nodes are permissionless,
-not operator-chosen.
+Anyone can add a node: providers are discovered through an on-chain
+marketplace, paid in GLM for the requests they serve, and checked for
+what they serve.
 
-**Status: under construction.** The documents are indexed in
-[docs/README.md](docs/README.md).
+Releases are listed in [CHANGELOG.md](CHANGELOG.md).
+
+## Where to start
+
+- **You send requests to the endpoint:** [docs/ENDPOINT.md](docs/ENDPOINT.md)
+  says what a client can rely on, which methods are refused, and the
+  errors the LB itself returns.
+- **You run an LB:** [docs/RUNBOOK.md](docs/RUNBOOK.md) covers the
+  box from the first deployment to paying the providers, and
+  [docs/ADMIN_API.md](docs/ADMIN_API.md) the routes you watch it
+  through.
+- **You run a node and want it in the pool:** the companion repo,
+  [arkiv-community-node](https://github.com/gumb0/arkiv-community-node).
+- **You change the code:** [docs/TESTING.md](docs/TESTING.md) for the
+  test tiers and [AGENTS.md](AGENTS.md) for the conventions.
+
+Every document is indexed in [docs/README.md](docs/README.md).
 
 ## What is here
 
 - **The LB service** (`crates/lb/`): round-robin load balancing with
-  failover over a configured provider list. Health probing quarantines
-  and readmits providers automatically, checks chain identity and
-  chain head lag, and backs off from dead providers. An admin API
-  serves health and pool views on `/health` and `/nodes`, hourly
-  per-provider stats on `/stats` ([docs/STATS.md](docs/STATS.md)), plus
-  pinned forwarding to one provider on `/node/{id}`, including
-  providers outside rotation. To run it locally: copy `config.example.toml` to
-  `config.toml`, list your providers, `cargo run --bin arkiv-lb`.
-  The client contract is [docs/ENDPOINT.md](docs/ENDPOINT.md); the
-  architecture note is [docs/PROXY.md](docs/PROXY.md).
-- **Chain-writer sidecar** (`writer/`): entity writes over the official
-  Arkiv TS SDK, behind a small HTTP service — wire format and error
-  contract in [docs/CHAIN_WRITER.md](docs/CHAIN_WRITER.md). Unit-tested
-  without a chain; live smoke tests run against a throwaway local node
-  (`scripts/dev-node.sh`) in CI.
-- **The marketplace agent** (`crates/lb/src/marketplace/`): with the
-  `[marketplace]` section configured, the LB writes its listing on
-  Arkiv, discovers provider offers against it, accepts them into
-  agreements with a tunnel port each, keeps the agreements of the
-  providers that are healthy alive with an hourly refresh, admits each
-  provider's tunnel by a signature over its agreement id, and writes
-  the requests each provider served into its counter record on Arkiv,
-  once a day by default, closing one record per settlement period,
-  which is what settle pays. The flow is
-  [docs/MARKETPLACE.md](docs/MARKETPLACE.md); the records every
-  codebase encodes against are [docs/ENTITIES.md](docs/ENTITIES.md);
-  what an open marketplace would need beyond this is
-  [docs/MARKETPLACE_FUTURE.md](docs/MARKETPLACE_FUTURE.md). Tested
-  in-process over a fake chain.
+  failover over the provider pool. Health probes take a provider out
+  of rotation and bring it back, and check its chain identity and how
+  far it is behind the chain head.
+  [docs/PROXY.md](docs/PROXY.md)
+- **The marketplace agent** (`crates/lb/src/marketplace/`): writes
+  the LB's listing on Arkiv, accepts provider offers into agreements,
+  admits each provider's tunnel by a signature, keeps the agreements
+  of healthy providers alive, and writes to the chain how many
+  requests each provider served.
+  [docs/MARKETPLACE.md](docs/MARKETPLACE.md),
+  [docs/ENTITIES.md](docs/ENTITIES.md)
+- **The integrity checker** (`crates/lb/src/integrity.rs`): compares
+  what each provider serves against a reference endpoint. A provider
+  whose answers differ, twice, leaves rotation until a round passes.
+  [docs/INTEGRITY.md](docs/INTEGRITY.md)
+- **The relay check** (`crates/lb/src/relay_check.rs`): finds a
+  provider that runs no node and passes its requests on to a public
+  endpoint, by how long its answers take.
+  [docs/RELAY_CHECK.md](docs/RELAY_CHECK.md)
+- **The chain-writer sidecar** (`writer/`): signs the LB's writes to
+  Arkiv over the official TS SDK, behind a small HTTP service. The
+  Rust process holds no key.
+  [docs/CHAIN_WRITER.md](docs/CHAIN_WRITER.md)
 - **The settle CLI** (`settle/`): pays the providers. It reads the
-  closed counter records and the receipts of earlier runs from Arkiv,
-  sends one GLM transfer per provider on the payout chain, and writes
-  one receipt per record it paid, which is what keeps a record from
-  being paid twice. A run rehearses unless told to pay,
-  and rehearsing needs no key at all. It talks to no part of the load
-  balancer, so it runs anywhere with access to both chains. How to run
-  it is in [docs/RUNBOOK.md](docs/RUNBOOK.md).
-- **The integrity checker** (`crates/lb/src/integrity.rs`): with the
-  `[integrity]` section configured, the LB compares what each provider
-  serves against the reference endpoint, once a round: the block at
-  the finalized height, and one entity that has not changed since.
-  A provider whose answers differ, twice, is taken out of rotation
-  with both answers logged side by side, and only a passing round
-  brings it back. The design and what it cannot catch are
-  [docs/INTEGRITY.md](docs/INTEGRITY.md); the whole problem, what v1
-  does not catch and what would come next, is
-  [docs/MISBEHAVING_NODES.md](docs/MISBEHAVING_NODES.md). Tested
-  in-process over fake providers and a fake reference.
-- **The host stack** (`compose.yaml`, `Dockerfile`, `tunnel/`): the LB
-  and the tunnel server for NAT'd providers, deployed together —
-  operations in [docs/RUNBOOK.md](docs/RUNBOOK.md), the tunnel decision
-  and measurements in [docs/TUNNELING.md](docs/TUNNELING.md).
+  closed counts from Arkiv, sends one GLM transfer per provider, and
+  writes a receipt per count it paid, so that none is paid twice. It
+  talks to no part of the LB.
+  [docs/RUNBOOK.md](docs/RUNBOOK.md#paying-the-providers)
+- **The host stack** (`compose.yaml`, `Dockerfile`, `tunnel/`): the
+  LB, the sidecar and the tunnel server for providers behind NAT,
+  deployed together.
+  [docs/RUNBOOK.md](docs/RUNBOOK.md),
+  [docs/TUNNELING.md](docs/TUNNELING.md)
 - **The test rig** (`crates/rig/`): scenarios that drive the shipped
-  LB binary over real dev-node containers, a load generator
-  (`rig load`), and a relay that stands in front of any node and can
-  lie or answer late (`rig relay`). `rig all` runs every scenario,
-  locally and as a CI workflow, on demand and weekly. The scenarios
-  and the commands are in
-  [docs/TESTING.md](docs/TESTING.md#the-rig), with the testing
-  approach across the repository.
-
-The node-operator side lives in the companion repo,
-[arkiv-community-node](https://github.com/gumb0/arkiv-community-node).
+  LB binary over real dev-node containers, a load generator, and a
+  relay that can lie or answer late.
+  [docs/TESTING.md](docs/TESTING.md#the-rig)
 
 ## Known limitations
 
@@ -84,6 +73,10 @@ about each. The first three an integrator meets: one instance, so a
 restart is a short outage; no limit on clients, so a rate limiter in
 front is part of the deployment; method filtering by text search, so
 a request that mentions a refused method name is refused.
+
+What would come next is in two design notes:
+[docs/MISBEHAVING_NODES.md](docs/MISBEHAVING_NODES.md) and
+[docs/MARKETPLACE_FUTURE.md](docs/MARKETPLACE_FUTURE.md).
 
 ## License
 

@@ -234,9 +234,11 @@ async fn nodes_is_a_current_view_of_the_pool() {
             "served_period": 0,
             "served_total": 0,
             "transport_failures": 0,
-            "last_probe_ms": null,
-            "timed_read_floor_ms": null,
-            "last_timed_read_secs_ago": null,
+            "times": {
+                "probes": {"floor_ms": null, "count": 0, "last_ms": null},
+                "timed_reads": {"floor_ms": null, "count": 0, "last_secs_ago": null},
+                "answers": {"floor_ms": null, "count": 0}
+            },
             "integrity_verdict": null,
             "integrity_height": null
         }])
@@ -269,8 +271,8 @@ async fn nodes_is_a_current_view_of_the_pool() {
     for _ in 0..3 {
         provider.record_health(true, 3, HealthSignal::Probe);
     }
-    provider.record_served(Duration::ZERO);
-    provider.record_served(Duration::ZERO);
+    provider.record_served(Duration::from_millis(44));
+    provider.record_served(Duration::from_millis(9));
     provider.record_transport_failure();
     provider.record_integrity(Verdict::Divergence, 1_204_000);
 
@@ -300,9 +302,18 @@ async fn nodes_is_a_current_view_of_the_pool() {
     assert_eq!(node["served_period"], 2);
     assert_eq!(node["served_total"], 2);
     assert_eq!(node["transport_failures"], 1);
-    assert_eq!(node["last_probe_ms"], 7);
-    assert_eq!(node["timed_read_floor_ms"], 18);
-    assert!(node["last_timed_read_secs_ago"].is_u64());
+    let times = &node["times"];
+    assert_eq!(
+        times["probes"],
+        serde_json::json!({"floor_ms": 7, "count": 1, "last_ms": 7})
+    );
+    assert_eq!(times["timed_reads"]["floor_ms"], 18);
+    assert_eq!(times["timed_reads"]["count"], 2);
+    assert!(times["timed_reads"]["last_secs_ago"].is_u64());
+    assert_eq!(
+        times["answers"],
+        serde_json::json!({"floor_ms": 9, "count": 2})
+    );
 
     service.shutdown().await;
 }
@@ -403,6 +414,11 @@ async fn nodes(admin: &str) -> serde_json::Value {
         .expect("json")
 }
 
+/// The floor of the timed reads in one provider's `/nodes` entry.
+fn timed_read_floor(node: &serde_json::Value) -> &serde_json::Value {
+    &node["times"]["timed_reads"]["floor_ms"]
+}
+
 /// `/nodes` once `accept` is true of it, within ten seconds.
 async fn nodes_until(
     admin: &str,
@@ -482,10 +498,10 @@ async fn a_configured_relay_check_times_the_providers() {
     let admin = format!("http://{}", service.admin_addr);
 
     let nodes = nodes_until(&admin, |nodes| {
-        nodes[0]["timed_read_floor_ms"].is_u64() && nodes[1]["timed_read_floor_ms"].is_u64()
+        timed_read_floor(&nodes[0]).is_u64() && timed_read_floor(&nodes[1]).is_u64()
     })
     .await;
-    assert!(nodes[0]["last_timed_read_secs_ago"].is_u64());
+    assert!(nodes[0]["times"]["timed_reads"]["last_secs_ago"].is_u64());
     assert_eq!(
         nodes[0]["served_total"], 0,
         "a timed read is not a served request"
@@ -536,7 +552,7 @@ async fn a_request_naming_a_timed_read_in_flight_is_held_for_the_delay() {
     let public = format!("http://{}", service.public_addr);
     // The start burst is over, so nothing is in flight.
     nodes_until(&admin, |nodes| {
-        nodes[0]["timed_read_floor_ms"].is_u64() && nodes[1]["timed_read_floor_ms"].is_u64()
+        timed_read_floor(&nodes[0]).is_u64() && timed_read_floor(&nodes[1]).is_u64()
     })
     .await;
 
@@ -597,9 +613,9 @@ async fn a_provider_that_passes_its_reads_on_to_the_lb_gets_a_relay_verdict() {
     // Each of its timed reads comes back to the LB, is held for the
     // delay there, and so is as slow as the delay.
     let nodes = nodes_until(&admin, |nodes| nodes[1]["ineligibility_reason"] == "relay").await;
-    assert!(nodes[1]["timed_read_floor_ms"].as_u64().expect("a floor") >= delay.as_millis() as u64);
+    assert!(timed_read_floor(&nodes[1]).as_u64().expect("a floor") >= delay.as_millis() as u64);
     assert_eq!(nodes[0]["eligible"], true, "the node is not judged by it");
-    assert!(nodes[0]["timed_read_floor_ms"].as_u64().expect("a floor") < delay.as_millis() as u64);
+    assert!(timed_read_floor(&nodes[0]).as_u64().expect("a floor") < delay.as_millis() as u64);
 
     service.shutdown().await;
 }

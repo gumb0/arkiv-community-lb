@@ -814,7 +814,7 @@ async fn nodes_reports_chain_verification_from_a_live_monitor() {
     assert_eq!(good["chain_verified"], true);
     assert_eq!(good["ineligibility_reason"], Value::Null);
     assert!(good["last_height"].as_u64().is_some_and(|h| h >= 1));
-    assert!(good["last_probe_ms"].is_u64());
+    assert!(good["times"]["probes"]["last_ms"].is_u64());
 
     let impostor = &nodes[1];
     assert_eq!(impostor["eligible"], false);

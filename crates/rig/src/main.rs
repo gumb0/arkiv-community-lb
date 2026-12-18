@@ -574,6 +574,11 @@ fn provider<'a>(nodes: &'a serde_json::Value, id: &str) -> &'a serde_json::Value
         .expect("known provider id")
 }
 
+/// The floor of the timed reads in one provider's `/nodes` row.
+fn timed_read_floor(node: &serde_json::Value) -> &serde_json::Value {
+    &node["times"]["timed_reads"]["floor_ms"]
+}
+
 /// Polls `/nodes` until the condition holds; panics after `timeout` —
 /// or right away when `/nodes` stops answering, which after a
 /// successful boot means the LB is gone.
@@ -1083,7 +1088,7 @@ async fn jittery_honest() {
     wait_nodes(
         "a full window at the jittery provider",
         Duration::from_secs(90),
-        |nodes| !provider(nodes, "jittery")["timed_read_floor_ms"].is_null(),
+        |nodes| !timed_read_floor(provider(nodes, "jittery")).is_null(),
     )
     .await;
     // A verdict is set by the read that fills the window, and every
@@ -1091,7 +1096,7 @@ async fn jittery_honest() {
     let nodes = fetch_nodes().await;
     let jittery = provider(&nodes, "jittery");
     assert_eq!(jittery["eligible"], true, "{jittery}");
-    let floor = jittery["timed_read_floor_ms"].as_u64().expect("a floor");
+    let floor = timed_read_floor(jittery).as_u64().expect("a floor");
     assert!(floor < RELAY_DELAY.as_millis() as u64, "{jittery}");
     let log = std::fs::read_to_string(&lb.log).expect("read lb.log");
     assert!(
@@ -1154,7 +1159,7 @@ async fn expect_relay_verdict(lb: &Lb) {
             provider(nodes, "relay")["integrity_verdict"] == "match"
                 && ["honest-0", "honest-1"]
                     .iter()
-                    .all(|id| !provider(nodes, id)["timed_read_floor_ms"].is_null())
+                    .all(|id| !timed_read_floor(provider(nodes, id)).is_null())
         },
     )
     .await;
@@ -1162,7 +1167,7 @@ async fn expect_relay_verdict(lb: &Lb) {
     for id in ["honest-0", "honest-1"] {
         let honest = provider(&nodes, id);
         assert_eq!(honest["eligible"], true, "{honest}");
-        let floor = honest["timed_read_floor_ms"].as_u64().expect("a floor");
+        let floor = timed_read_floor(honest).as_u64().expect("a floor");
         assert!(floor < RELAY_DELAY.as_millis() as u64, "{honest}");
     }
 

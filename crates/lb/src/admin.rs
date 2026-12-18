@@ -284,16 +284,70 @@ struct NodeView {
     /// Completed forwards since the process started, never reset.
     served_total: u64,
     transport_failures: u64,
-    last_probe_ms: Option<u64>,
-    /// The fastest answer among the last timed reads; null until the
-    /// window is full.
-    timed_read_floor_ms: Option<u32>,
-    /// Null until a timed read's time was recorded.
-    last_timed_read_secs_ago: Option<u64>,
+    times: Times,
     /// The last integrity verdict and the height it was given at;
     /// null before any round has judged the provider.
     integrity_verdict: Option<&'static str>,
     integrity_height: Option<u64>,
+}
+
+/// How fast the provider answers, by what was asked of it. Each
+/// `floor_ms` is the fastest answer of its group.
+#[derive(Serialize)]
+struct Times {
+    probes: ProbeTimes,
+    timed_reads: TimedReadTimes,
+    answers: AnswerTimes,
+}
+
+/// The answered height probes of the last hour.
+#[derive(Serialize)]
+struct ProbeTimes {
+    floor_ms: Option<u32>,
+    count: u64,
+    /// The last answered probe's time, however long ago.
+    last_ms: Option<u64>,
+}
+
+/// The relay check's window of timed reads.
+#[derive(Serialize)]
+struct TimedReadTimes {
+    /// Null until the window is full: it is what a verdict is judged
+    /// by, and a verdict needs a whole window.
+    floor_ms: Option<u32>,
+    /// How many reads the window holds.
+    count: usize,
+    last_secs_ago: Option<u64>,
+}
+
+/// The client requests answered in the last hour.
+#[derive(Serialize)]
+struct AnswerTimes {
+    floor_ms: Option<u32>,
+    count: u64,
+}
+
+impl From<&Provider> for Times {
+    fn from(provider: &Provider) -> Self {
+        let probes = provider.probe_times();
+        let answers = provider.answer_times();
+        Self {
+            probes: ProbeTimes {
+                floor_ms: probes.map(|times| times.floor_ms),
+                count: probes.map_or(0, |times| times.count),
+                last_ms: provider.last_probe_ms(),
+            },
+            timed_reads: TimedReadTimes {
+                floor_ms: provider.timed_read_floor_ms(),
+                count: provider.timed_read_count(),
+                last_secs_ago: provider.last_timed_read().map(|ago| ago.as_secs()),
+            },
+            answers: AnswerTimes {
+                floor_ms: answers.map(|times| times.floor_ms),
+                count: answers.map_or(0, |times| times.count),
+            },
+        }
+    }
 }
 
 impl From<&Provider> for NodeView {
@@ -317,9 +371,7 @@ impl From<&Provider> for NodeView {
             served_period: provider.served.load(Ordering::Relaxed),
             served_total: provider.served_total.load(Ordering::Relaxed),
             transport_failures: provider.transport_failures.load(Ordering::Relaxed),
-            last_probe_ms: provider.last_probe_ms(),
-            timed_read_floor_ms: provider.timed_read_floor_ms(),
-            last_timed_read_secs_ago: provider.last_timed_read().map(|ago| ago.as_secs()),
+            times: provider.into(),
             integrity_verdict: provider.last_verdict().map(|(verdict, _)| verdict.as_str()),
             integrity_height: provider.last_verdict().map(|(_, height)| height),
         }

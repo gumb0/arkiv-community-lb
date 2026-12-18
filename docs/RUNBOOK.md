@@ -226,8 +226,9 @@ anything that forwards to it, as a static provider with
     closed.
   - `/nodes` shows each provider's eligibility and the reason when it
     is out, its counts, its last integrity verdict with the height
-    it was given at, and the fastest of its last timed reads
-    (`timed_read_floor_ms`), which the relay check judges by.
+    it was given at, and how fast it answers (`times`): the fastest
+    probe and the fastest client request of the last hour, and the
+    fastest of its last timed reads, which the relay check judges by.
   - A JSON-RPC request POSTed to `/node/{id}` is forwarded to that one
     provider, eligibility ignored.
   - `/stats` serves each provider's counts per hour for the last 31

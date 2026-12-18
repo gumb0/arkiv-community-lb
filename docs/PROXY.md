@@ -45,9 +45,11 @@ no separate snapshot or cache.
     "served_period": 98,
     "served_total": 1540,
     "transport_failures": 2,
-    "last_probe_ms": 12,
-    "timed_read_floor_ms": 14,
-    "last_timed_read_secs_ago": 412,
+    "times": {
+      "probes": { "floor_ms": 11, "count": 118, "last_ms": 12 },
+      "timed_reads": { "floor_ms": 14, "count": 6, "last_secs_ago": 412 },
+      "answers": { "floor_ms": 9, "count": 1203 }
+    },
     "integrity_verdict": "match",
     "integrity_height": 12300
   },
@@ -64,9 +66,11 @@ no separate snapshot or cache.
     "served_period": 0,
     "served_total": 0,
     "transport_failures": 0,
-    "last_probe_ms": null,
-    "timed_read_floor_ms": null,
-    "last_timed_read_secs_ago": null,
+    "times": {
+      "probes": { "floor_ms": null, "count": 0, "last_ms": null },
+      "timed_reads": { "floor_ms": null, "count": 0, "last_secs_ago": null },
+      "answers": { "floor_ms": null, "count": 0 }
+    },
     "integrity_verdict": null,
     "integrity_height": null
   }
@@ -106,18 +110,24 @@ no separate snapshot or cache.
   no provider answer, such as connection errors, timeouts, 2xx answers
   without a JSON body, 400 answers without a JSON-RPC body, any other
   status, and incomplete response bodies.
-- `last_probe_ms` is the round-trip time of the latest
-  `eth_blockNumber` health probe the provider answered, measured in
-  whole milliseconds. A probe that got no answer leaves it as it was:
-  a refused connection fails in under a millisecond, which is no
-  answer time. It is `null` until the first answered probe.
-- `timed_read_floor_ms` is the fastest answer among the provider's
-  last timed reads, the relay check's reads, in whole milliseconds. It
-  is `null` until the provider has a whole window of them, and stays
-  `null` when the relay check is off.
-- `last_timed_read_secs_ago` is how long ago a timed read's time was
-  last recorded for the provider, a read that ran into its timeout
-  included; `null` before the first.
+- `times` says how fast the provider answers, in whole milliseconds,
+  by what was asked of it. Each `floor_ms` is the fastest answer of
+  its group and each `count` is how many answers the group holds. A
+  group with nothing in it has a `count` of 0 and `null` elsewhere.
+  Only an answer has a time: a refused connection fails in under a
+  millisecond, and a timeout takes as long as the timeout.
+  - `probes` are the `eth_blockNumber` health probes the provider
+    answered in about the last hour. `last_ms` is the time of the
+    latest answered one, however long ago.
+  - `timed_reads` are the relay check's reads, the last `window` of
+    them and not the last hour. `floor_ms` is the number the relay
+    check judges by; it is `null` until the provider has a whole
+    window, and stays `null` when the relay check is off.
+    `last_secs_ago` is how long ago a timed read's time was last
+    recorded, a read that ran into its timeout included.
+  - `answers` are the client requests the provider answered in about
+    the last hour, each timed from sending it to that provider until
+    its whole body was read.
 - `integrity_verdict` is the last integrity verdict (`match`, `stale`,
   `divergence`, `unknown`) and `integrity_height` the height it was
   given at; both `null` before any round has judged the provider.

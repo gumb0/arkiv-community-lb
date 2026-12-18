@@ -10,6 +10,24 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
 
 ## [Unreleased]
 
+### Added
+
+- `/nodes` shows how fast each provider answers, in a group `times`
+  ([docs/PROXY.md](docs/PROXY.md#admin-node-view)): the fastest
+  health probe and the fastest client request of about the last
+  hour, each with a count, beside the timed reads.
+
+### Changed
+
+- **`/nodes`: three fields moved into `times`.** A reader of the old
+  names must change:
+  - `last_probe_ms` is `times.probes.last_ms`;
+  - `timed_read_floor_ms` is `times.timed_reads.floor_ms`;
+  - `last_timed_read_secs_ago` is `times.timed_reads.last_secs_ago`.
+- The last probe's time is that of the last probe the provider
+  answered. Before, a probe with no answer set it too, so it read 0
+  for a provider whose tunnel was down.
+
 ## [0.7.0] - 2026-12-16
 
 The LB finds a provider that runs no node and passes its requests on

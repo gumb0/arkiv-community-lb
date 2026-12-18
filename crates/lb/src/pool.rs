@@ -352,7 +352,7 @@ impl Provider {
                     agreement = self.agreement_id().map(|id| format!("{id:#x}")),
                     times_ms = ?reads.times,
                     delay_ms = delay.as_millis() as u64,
-                    last_probe_ms = self.last_probe_ms(),
+                    probe_floor_ms = self.probe_times().map(|times| times.floor_ms),
                     "relay check: no timed read of a whole window was faster than the delay"
                 );
             }
@@ -368,6 +368,11 @@ impl Provider {
             return None;
         }
         reads.times.iter().copied().min()
+    }
+
+    /// How many timed reads the window holds.
+    pub fn timed_read_count(&self) -> usize {
+        self.timed_reads().times.len()
     }
 
     /// How long ago the last timed read's time was recorded.

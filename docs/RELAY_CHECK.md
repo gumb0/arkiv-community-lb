@@ -88,8 +88,9 @@ later gets no burst: the schedule already reads that provider.
 ## What the LB keeps
 
 The answer times of each provider's last `window` timed reads. `/nodes`
-shows the fastest of them once the window is full, and how long ago the
-last one was recorded ([PROXY.md](PROXY.md#admin-node-view)).
+shows the fastest of them once the window is full, how many the window
+holds, and how long ago the last one was recorded, under
+`times.timed_reads` ([PROXY.md](PROXY.md#admin-node-view)).
 
 The fastest answer is the number that matters. A node sometimes answers
 slowly, when its line or its host is busy, but it also answers fast. A
@@ -102,7 +103,8 @@ read. A provider gets a **relay verdict** when its window is full and
 no time in it is under `delay`: with the default values, six timed
 reads in a row that each took 150 ms or more. One slow answer, or
 five, is no verdict. The verdict is logged once, as a warning with the
-window's times, the delay and the provider's last probe time.
+window's times, the delay and the provider's fastest probe of the
+last hour.
 
 A provider with a relay verdict is out of rotation: it gets no client
 requests, and its agreement record is not refreshed. `/nodes` shows

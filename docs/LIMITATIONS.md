@@ -231,7 +231,8 @@ relay that passes each request on. What it does not cover:
 - **Rotating the LB key is a new LB**: every provider re-onboards
   ([RUNBOOK.md](RUNBOOK.md#keys)).
 - **The admin API has no authentication**; it is loopback-only, and
-  that is its whole protection.
+  that is its whole protection
+  ([ADMIN_API.md](ADMIN_API.md#access)).
 - **No command-line tool for the LB's records**: ending an agreement
   early is a `curl` to the sidecar
   ([RUNBOOK.md](RUNBOOK.md#day-to-day),

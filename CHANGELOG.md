@@ -13,7 +13,7 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
 ### Added
 
 - `/nodes` shows how fast each provider answers, in a group `times`
-  ([docs/PROXY.md](docs/PROXY.md#admin-node-view)): the fastest
+  ([docs/ADMIN_API.md](docs/ADMIN_API.md#how-fast-it-answers)): the fastest
   health probe and the fastest client request of about the last
   hour, each with a count, beside the timed reads.
 

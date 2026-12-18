@@ -15,6 +15,8 @@
 - [LIMITATIONS.md](LIMITATIONS.md) — everything this version does not
   do, by area, with what an operator does about each and the issue
   where one exists.
+- [ADMIN_API.md](ADMIN_API.md) — the admin API: who may reach it,
+  its routes, and every field of the provider view on `/nodes`.
 - [STATS.md](STATS.md) — the hourly per-provider buckets `/stats`
   serves, for a dashboard's backend.
 - [LOAD_TEST.md](LOAD_TEST.md) — what a box and a fleet serve under

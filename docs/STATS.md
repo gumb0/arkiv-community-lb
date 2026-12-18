@@ -2,8 +2,9 @@
 
 **Scope:** `GET /stats` on the admin listener: what it serves, where
 the numbers come from, and what a dashboard's backend does with them.
-The counts behind them are the ones [PROXY.md](PROXY.md) describes for
-`/nodes`. The counter records settle pays from
+The counts behind them are the ones
+[ADMIN_API.md](ADMIN_API.md#what-it-served) describes for `/nodes`.
+The counter records settle pays from
 ([MARKETPLACE.md](MARKETPLACE.md)) are separate and not described
 here.
 
@@ -94,5 +95,5 @@ It polls `/stats` on every LB about once an hour (and `/nodes` for a
 live view), stores the buckets, and sums them into days, weeks,
 months and whatever else it shows. The LB keeps 31 days; any longer
 history is the backend's to keep. The admin listener is loopback
-only, so the backend reaches it the way an operator does, through a
-tunnel or a port forward.
+only, so the backend reaches it through a route on the reverse proxy
+([ADMIN_API.md](ADMIN_API.md#access)).

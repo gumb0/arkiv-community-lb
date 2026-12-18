@@ -90,7 +90,7 @@ later gets no burst: the schedule already reads that provider.
 The answer times of each provider's last `window` timed reads. `/nodes`
 shows the fastest of them, how many the window holds, and how long ago
 the last one was recorded, under
-`times.timed_reads` ([PROXY.md](PROXY.md#admin-node-view)).
+`times.timed_reads` ([ADMIN_API.md](ADMIN_API.md#how-fast-it-answers)).
 
 The fastest answer is the number that matters. A node sometimes answers
 slowly, when its line or its host is busy, but it also answers fast. A

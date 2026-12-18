@@ -1345,113 +1345,129 @@ impl<R: ChainReader, W: ChainWriter> Agent<R, W> {
     /// The first batch: what every open counter record is owed, and
     /// the closes it asks for, which the second batch follows.
     fn counts_batch(&self, counters: &Counters, head: u64, flush: Flush) -> (Batch, Vec<Closing>) {
-        let period = blocks(self.config.settlement_period);
-        let scheduled = flush == Flush::Scheduled;
-        let mut batch = Batch::new();
+        // A stop leaves them for the next flush.
+        let mut batch = match flush {
+            Flush::Scheduled => self.leftover_records(counters, head),
+            Flush::Stop => Batch::new(),
+        };
         let mut closing = Vec::new();
-        // Find the two kinds of record no live agreement counts into.
-        // Only done for scheduled flushes, a stop leaves them for the next flush.
-        if scheduled {
-            // An agreement counts into one record, so a second open one
-            // is deleted. It carries nothing: a count is only ever
-            // written into the record this LB counts into, the oldest.
-            for duplicate in &counters.duplicates {
-                tracing::info!(counter = %duplicate, "a second open counter record for one agreement: deleted");
-                batch.push(Operation::Delete(Delete {
-                    entity_key: *duplicate,
-                }));
-            }
-            // A record nobody counts for any more: its agreement ended
-            // and the write that should have closed it did not land, or
-            // it predates this start. Closed with the count it holds,
-            // which is what its last flush wrote, or deleted when it
-            // never counted.
-            for stray in &counters.strays {
-                if stray.record.count == 0 {
-                    tracing::info!(agreement = %stray.record.agreement, counter = %stray.key, "a counter record of an agreement that is gone: deleted, it never counted");
-                    batch.push(Operation::Delete(Delete {
-                        entity_key: stray.key,
-                    }));
-                } else {
-                    tracing::info!(agreement = %stray.record.agreement, counter = %stray.key, count = stray.record.count, "a counter record of an agreement that is gone: closed");
-                    batch.push(Operation::Patch(patch_record(
-                        stray.key,
-                        &closed(&stray.record, stray.record.count, head),
-                    )));
-                }
-            }
-        }
         let known = self
             .agreements
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for (key, live) in known.iter() {
-            let record = &live.agreement.record;
-            let served = live
-                .provider
-                .served
-                .load(std::sync::atomic::Ordering::Relaxed);
-            match counters.open.get(key) {
-                // A period is over once the head has passed the
-                // record's opening by one. A record that counted
-                // nothing is not closed: it waits for a count.
-                // Skipped for the shutdown (not scheduled) flush.
-                Some(stored)
-                    if scheduled && served > 0 && head >= stored.record.opened_block + period =>
-                {
-                    tracing::info!(agreement = %key, counter = %stored.key, count = served, "the settlement period is over: the counter record is closed");
-                    batch.push(Operation::Patch(patch_record(
-                        stored.key,
-                        &closed(&stored.record, served, head),
-                    )));
-                    closing.push(Closing {
-                        agreement: *key,
-                        counter: stored.key,
-                        count: served,
-                    });
-                }
-                // The chain already says what the entry counted.
-                Some(stored) if stored.record.count == served => {}
-                // The record is a copy of the entry's count, not a
-                // running total, so the write can be repeated freely.
-                Some(stored) => {
-                    batch.push(Operation::Patch(patch_record(
-                        stored.key,
-                        &counted(stored, served),
-                    )));
-                }
-                // At a stop there is nowhere to write this count, and
-                // opening a record would not carry it: what this
-                // agreement served since the last write is lost.
-                None if flush == Flush::Stop => {
-                    if served > 0 {
-                        tracing::warn!(agreement = %key, provider = %record.provider, count = served, "stopping: this agreement has no counter record, and what it served is lost");
-                    }
-                }
-                // A fresh record opens at zero and its count follows at
-                // the next flush. Opening it with a count would be
-                // unsafe: a create whose answer is lost leaves a record
-                // this LB does not know it has, and the next read would
-                // count what it carries into the entry a second time.
-                None => {
-                    let counter = CounterRecord {
-                        agreement: *key,
-                        provider: record.provider,
-                        state: CounterState::Open,
-                        count: 0,
-                        wei_per_call: record.wei_per_call,
-                        opened_block: head,
-                        closed_block: None,
-                    };
-                    tracing::info!(agreement = %key, "a counter record is opened at the flush: the next one writes its count");
-                    batch.push(Operation::Create(Create::new(
-                        counter.encode(),
-                        Expiry::Seconds(self.config.counter_record_life.as_secs()),
-                    )));
-                }
+            let (operation, close) =
+                self.count_operation(key, live, counters.open.get(key), head, flush);
+            if let Some(operation) = operation {
+                batch.push(operation);
+            }
+            if let Some(close) = close {
+                closing.push(close);
             }
         }
         (batch, closing)
+    }
+
+    /// Deletes or closes the two kinds of open record no live
+    /// agreement counts into.
+    fn leftover_records(&self, counters: &Counters, head: u64) -> Batch {
+        let mut batch = Batch::new();
+        // An agreement counts into one record, so a second open one
+        // is deleted. It carries nothing: a count is only ever
+        // written into the record this LB counts into, the oldest.
+        for duplicate in &counters.duplicates {
+            tracing::info!(counter = %duplicate, "a second open counter record for one agreement: deleted");
+            batch.push(Operation::Delete(Delete {
+                entity_key: *duplicate,
+            }));
+        }
+        // A record nobody counts for any more: its agreement ended
+        // and the write that should have closed it did not land, or
+        // it predates this start. Closed with the count it holds,
+        // which is what its last flush wrote, or deleted when it
+        // never counted.
+        for stray in &counters.strays {
+            if stray.record.count == 0 {
+                tracing::info!(agreement = %stray.record.agreement, counter = %stray.key, "a counter record of an agreement that is gone: deleted, it never counted");
+                batch.push(Operation::Delete(Delete {
+                    entity_key: stray.key,
+                }));
+            } else {
+                tracing::info!(agreement = %stray.record.agreement, counter = %stray.key, count = stray.record.count, "a counter record of an agreement that is gone: closed");
+                batch.push(Operation::Patch(patch_record(
+                    stray.key,
+                    &closed(&stray.record, stray.record.count, head),
+                )));
+            }
+        }
+        batch
+    }
+
+    /// What the first batch writes for one agreement's count, and the
+    /// close it asks for when the record's period is over.
+    fn count_operation(
+        &self,
+        key: &EntityKey,
+        live: &Live,
+        stored: Option<&Stored<CounterRecord>>,
+        head: u64,
+        flush: Flush,
+    ) -> (Option<Operation>, Option<Closing>) {
+        let period = blocks(self.config.settlement_period);
+        let scheduled = flush == Flush::Scheduled;
+        let record = &live.agreement.record;
+        let served = live
+            .provider
+            .served
+            .load(std::sync::atomic::Ordering::Relaxed);
+        match stored {
+            // A period is over once the head has passed the
+            // record's opening by one. A record that counted
+            // nothing is not closed: it waits for a count.
+            // Skipped for the shutdown (not scheduled) flush.
+            Some(stored)
+                if scheduled && served > 0 && head >= stored.record.opened_block + period =>
+            {
+                tracing::info!(agreement = %key, counter = %stored.key, count = served, "the settlement period is over: the counter record is closed");
+                let close = patch_record(stored.key, &closed(&stored.record, served, head));
+                let closing = Closing {
+                    agreement: *key,
+                    counter: stored.key,
+                    count: served,
+                };
+                (Some(Operation::Patch(close)), Some(closing))
+            }
+            // The chain already says what the entry counted.
+            Some(stored) if stored.record.count == served => (None, None),
+            // The record is a copy of the entry's count, not a
+            // running total, so the write can be repeated freely.
+            Some(stored) => {
+                let count = patch_record(stored.key, &counted(stored, served));
+                (Some(Operation::Patch(count)), None)
+            }
+            // At a stop there is nowhere to write this count, and
+            // opening a record would not carry it: what this
+            // agreement served since the last write is lost.
+            None if flush == Flush::Stop => {
+                if served > 0 {
+                    tracing::warn!(agreement = %key, provider = %record.provider, count = served, "stopping: this agreement has no counter record, and what it served is lost");
+                }
+                (None, None)
+            }
+            // A fresh record opens at zero and its count follows at
+            // the next flush. Opening it with a count would be
+            // unsafe: a create whose answer is lost leaves a record
+            // this LB does not know it has, and the next read would
+            // count what it carries into the entry a second time.
+            None => {
+                tracing::info!(agreement = %key, "a counter record is opened at the flush: the next one writes its count");
+                let open = Create::new(
+                    opened(*key, record, head).encode(),
+                    Expiry::Seconds(self.config.counter_record_life.as_secs()),
+                );
+                (Some(Operation::Create(open)), None)
+            }
+        }
     }
 
     /// The second batch: a successor for every close that landed. A
@@ -1478,16 +1494,7 @@ impl<R: ChainReader, W: ChainWriter> Agent<R, W> {
             live.provider.subtract_served(close.count);
             live.counter = None;
             successors.push(Operation::Create(Create::new(
-                CounterRecord {
-                    agreement: close.agreement,
-                    provider: record.provider,
-                    state: CounterState::Open,
-                    count: 0,
-                    wei_per_call: record.wei_per_call,
-                    opened_block: head,
-                    closed_block: None,
-                }
-                .encode(),
+                opened(close.agreement, record, head).encode(),
                 Expiry::Seconds(self.config.counter_record_life.as_secs()),
             )));
         }
@@ -1555,6 +1562,19 @@ fn patch_record(key: EntityKey, record: &CounterRecord) -> Patch {
     Patch {
         entity_key: key,
         set: record.encode().keep(set),
+    }
+}
+
+/// A fresh counter record for the agreement, open at zero.
+fn opened(agreement: EntityKey, record: &Agreement, head: u64) -> CounterRecord {
+    CounterRecord {
+        agreement,
+        provider: record.provider,
+        state: CounterState::Open,
+        count: 0,
+        wei_per_call: record.wei_per_call,
+        opened_block: head,
+        closed_block: None,
     }
 }
 

@@ -48,6 +48,10 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
   builds of the same tags that have shadow 4.17.5, which fixes
   CVE-2026-150246, a local privilege escalation in `passwd`. Neither
   image runs it.
+- The tunnel server moves to frp 0.72.1, which is built with a
+  `golang.org/x/net` that has the fix for CVE-2026-97044, and fixes a
+  race in which two proxies could be given the same port. A 0.72.0
+  client works with it.
 
 ## [0.7.0] - 2026-12-16
 

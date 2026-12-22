@@ -1,6 +1,6 @@
 # Tunneling — how NAT'd providers reach the LB
 
-**Decision: [frp](https://github.com/fatedier/frp) v0.72.0.** One `frps`
+**Decision: [frp](https://github.com/fatedier/frp) v0.72.1.** One `frps`
 sidecar on the LB host; the `frpc` client ships in the
 [node distribution](https://github.com/gumb0/arkiv-community-node) as an
 optional compose profile. Verified end to end in August 2026; measurements

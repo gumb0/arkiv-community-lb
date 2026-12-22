@@ -10,6 +10,12 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-21
+
+A cap on what one agreement is paid for per settlement period, and
+`/nodes` shows how fast each provider answers. A reader of `/nodes`
+must change three field names.
+
 ### Added
 
 - A cap on what one agreement is paid for per settlement period:
@@ -468,7 +474,8 @@ First release: the proxy core over a configured provider list.
 - Test rig (`crates/rig/`): scenarios over the shipped binary and real
   dev-node containers, plus a standalone load generator.
 
-[Unreleased]: https://github.com/gumb0/arkiv-community-lb/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/gumb0/arkiv-community-lb/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/gumb0/arkiv-community-lb/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/gumb0/arkiv-community-lb/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/gumb0/arkiv-community-lb/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/gumb0/arkiv-community-lb/compare/v0.4.0...v0.5.0

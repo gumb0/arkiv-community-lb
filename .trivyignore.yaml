@@ -28,6 +28,26 @@ vulnerabilities:
       The tunnel image. BusyBox's httpd can serve files outside a document
       root that is not configured; the image never runs httpd, only frps.
       Remove it when the Alpine pin moves to a release with 1.37.0-r21.
+  - id: CVE-2026-124747
+    purls:
+      - pkg:apk/alpine/busybox
+      - pkg:apk/alpine/busybox-binsh
+      - pkg:apk/alpine/ssl_client
+    statement: >-
+      The tunnel image. BusyBox's wget can overflow a buffer when it
+      resumes a download over FTP. The image runs wget once, while it
+      builds, over HTTPS and with no resume, and only frps after that.
+      Remove it when the Alpine pin moves to a release with 1.37.0-r24.
+  - id: CVE-2026-38754
+    purls:
+      - pkg:apk/alpine/busybox
+      - pkg:apk/alpine/busybox-binsh
+      - pkg:apk/alpine/ssl_client
+    statement: >-
+      The tunnel image. BusyBox's shell can overflow a buffer when it
+      splits crafted input into words. The shell runs only the build
+      step in the Dockerfile; the running image starts frps directly.
+      Remove it when the Alpine pin moves to a release with 1.37.0-r22.
   - id: CVE-2026-124851
     purls:
       - pkg:deb/debian/libzstd1
@@ -47,11 +67,38 @@ vulnerabilities:
       image runs one process as a user that is not root, the LB binary or
       Node, and neither starts a setuid program. Remove it when the
       trixie-slim pins move to images with 2.41-12+deb13u6.
-  - id: CVE-2026-116587
+  - id: CVE-2026-97044
     purls:
-      - pkg:golang/github.com/go-jose/go-jose/v4
+      - pkg:golang/stdlib
     statement: >-
-      The tunnel image. Crafted RSA keys in a JWK set can stall go-jose;
-      frps uses it only to check OIDC logins, and frps.toml configures no
-      OIDC. Remove it when the frp pin moves to a release with go-jose
-      4.1.6.
+      The tunnel image. Go spends too much CPU on a long, invalid
+      Unicode hostname. frps takes hostnames only from frps.toml, which
+      names one address, the admission route on loopback. Remove it when
+      the frp pin moves to a release built with Go 1.26.12 or later.
+  - id: CVE-2026-97048
+    purls:
+      - pkg:golang/stdlib
+    statement: >-
+      The tunnel image. A crafted Content-Type or Content-Disposition
+      header makes Go's HTTP server, reverse proxy or multipart reader
+      allocate too much. frps has no HTTP listener: frps.toml sets no
+      web server and no HTTP virtual hosts. Remove it when the frp pin
+      moves to a release built with Go 1.26.12 or later.
+  - id: CVE-2026-97049
+    purls:
+      - pkg:golang/stdlib
+    statement: >-
+      The tunnel image. A long Content-Disposition header is kept in
+      memory past Go's parsing limits. frps has no HTTP listener:
+      frps.toml sets no web server and no HTTP virtual hosts. Remove it
+      when the frp pin moves to a release built with Go 1.26.12 or
+      later.
+  - id: CVE-2026-97053
+    purls:
+      - pkg:golang/stdlib
+    statement: >-
+      The tunnel image. An HTTPS proxy can see a later HTTPS request of
+      a Go HTTP client that goes through it. frps is configured with no
+      proxy, and its one HTTP call is the admission route, over plain
+      HTTP on loopback. Remove it when the frp pin moves to a release
+      built with Go 1.26.12 or later.

@@ -42,6 +42,13 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
   answered. Before, a probe with no answer set it too, so it read 0
   for a provider whose tunnel was down.
 
+### Fixed
+
+- The LB image's runtime base and the writer's Node image move to
+  builds of the same tags that have shadow 4.17.5, which fixes
+  CVE-2026-150246, a local privilege escalation in `passwd`. Neither
+  image runs it.
+
 ## [0.7.0] - 2026-12-16
 
 The LB finds a provider that runs no node and passes its requests on

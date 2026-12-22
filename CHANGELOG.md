@@ -10,6 +10,11 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-22
+
+Newer base images and a newer tunnel server release, for the
+findings of the weekly image scan. The LB's own code is as in 0.8.0.
+
 ### Fixed
 
 - The LB image's runtime base and the writer's Node image move to
@@ -485,7 +490,8 @@ First release: the proxy core over a configured provider list.
 - Test rig (`crates/rig/`): scenarios over the shipped binary and real
   dev-node containers, plus a standalone load generator.
 
-[Unreleased]: https://github.com/gumb0/arkiv-community-lb/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/gumb0/arkiv-community-lb/compare/v0.8.1...HEAD
+[0.8.1]: https://github.com/gumb0/arkiv-community-lb/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/gumb0/arkiv-community-lb/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/gumb0/arkiv-community-lb/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/gumb0/arkiv-community-lb/compare/v0.5.0...v0.6.0

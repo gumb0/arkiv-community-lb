@@ -10,6 +10,23 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
 
 ## [Unreleased]
 
+### Fixed
+
+- The LB image's runtime base and the writer's Node image move to
+  builds of the same tags that have shadow 4.17.5, which fixes
+  CVE-2026-150246, a local privilege escalation in `passwd`. Neither
+  image runs it.
+- The tunnel server moves to frp 0.72.1, which is built with a
+  `golang.org/x/net` that has the fix for CVE-2026-97044, and fixes a
+  race in which two proxies could be given the same port. A 0.72.0
+  client works with it.
+
+## [0.8.0] - 2026-12-21
+
+A cap on what one agreement is paid for per settlement period, and
+`/nodes` shows how fast each provider answers. A reader of `/nodes`
+must change three field names.
+
 ### Added
 
 - A cap on what one agreement is paid for per settlement period:
@@ -41,17 +58,6 @@ the steps in [docs/RUNBOOK.md](docs/RUNBOOK.md#releases-and-updates).
 - The last probe's time is that of the last probe the provider
   answered. Before, a probe with no answer set it too, so it read 0
   for a provider whose tunnel was down.
-
-### Fixed
-
-- The LB image's runtime base and the writer's Node image move to
-  builds of the same tags that have shadow 4.17.5, which fixes
-  CVE-2026-150246, a local privilege escalation in `passwd`. Neither
-  image runs it.
-- The tunnel server moves to frp 0.72.1, which is built with a
-  `golang.org/x/net` that has the fix for CVE-2026-97044, and fixes a
-  race in which two proxies could be given the same port. A 0.72.0
-  client works with it.
 
 ## [0.7.0] - 2026-12-16
 
@@ -479,7 +485,8 @@ First release: the proxy core over a configured provider list.
 - Test rig (`crates/rig/`): scenarios over the shipped binary and real
   dev-node containers, plus a standalone load generator.
 
-[Unreleased]: https://github.com/gumb0/arkiv-community-lb/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/gumb0/arkiv-community-lb/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/gumb0/arkiv-community-lb/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/gumb0/arkiv-community-lb/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/gumb0/arkiv-community-lb/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/gumb0/arkiv-community-lb/compare/v0.4.0...v0.5.0
